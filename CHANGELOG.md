@@ -8,6 +8,8 @@ settled.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-29
+
 ### Changed
 
 - What a job has changed before it was stopped, for example at its cap, is tested as well, and its status says whether
