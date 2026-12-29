@@ -31,7 +31,7 @@ def table(name, *repos, folder=None):
 def pays(root, **typed):
     """The name of the login that pays for this repository, going by the user's own settings."""
     args = laststand.settings({"cmd": "scan", **typed}, root)
-    return laststand.login_for(root, args.logins).name
+    return laststand.login_for(root, args.logins, copied=laststand.scan(root).is_git).name
 
 
 # ----------------------------------------------------------------- the table
@@ -217,13 +217,196 @@ def test_a_submodule_belongs_to_the_folder_that_it_is_in(code):
     assert (pays(shop / "lib"), pays(shop)) == ("work", "")
 
 
-def test_in_a_folder_without_git_all_is_one(code):
-    plain = code / "plain"
+def who(capsys, *typed):
+    """Who would pay for what somebody types, or why nobody would. To look at a plan is free."""
+    plan = planned(capsys, *typed, "-b", "2M")[1]
+    return plan["paid_by"] or plan["problem"]
+
+
+@pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
+def test_a_link_in_a_folder_belongs_to_what_is_in_there(code, capsys, monkeypatch, states):
+    """That is how it looks to whoever has put it there. Where it leads to counts as well, but says less."""
+    client, other = a_repo(code / "disk", "client"), a_repo(code / "disk", "other")
+    link, namesake = code / "work" / "client", a_repo(code / "work", "other")
+    link.symlink_to(client, target_is_directory=True)
+    ours(table("work", code / "work"))
+    assert who(capsys, link) == who(capsys, link / "src") == who(capsys, client, link) == TEAM
+    monkeypatch.chdir(link)
+    monkeypatch.setenv("PWD", str(link))  # as each shell does. For the system, the link is not there any more
+    assert who(capsys) == who(capsys, "src") == TEAM
+    (code / "work" / "shop").mkdir()
+    monkeypatch.chdir(code / "work" / "shop")
+    monkeypatch.setenv("PWD", str(code / "work" / "shop"))
+    assert who(capsys, "../client") == TEAM
+    # That leads out of there again. The one that has this name in there is another one.
+    assert who(capsys, link / ".." / "other") == who(capsys, "../client/../other") == who(capsys, other) == MAX
+    assert who(capsys, namesake) == TEAM
+
+
+@pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
+@pytest.mark.parametrize("pwd", [None, "", "relative", "/nowhere", "/"])
+def test_only_a_true_word_of_the_shell_counts(code, capsys, monkeypatch, states, pwd):
+    client = a_repo(code / "disk", "client")
+    (code / "work" / "client").symlink_to(client, target_is_directory=True)
+    ours(table("work", code / "work"))
+    monkeypatch.chdir(code / "work" / "client")
+    if pwd is None:
+        monkeypatch.delenv("PWD", raising=False)
+    else:
+        monkeypatch.setenv("PWD", pwd)
+    assert who(capsys) == MAX  # nobody can know better
+    monkeypatch.chdir(code / "work")
+    assert who(capsys, "client") == TEAM
+
+
+@pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
+def test_a_link_between_two_logins_is_left_out(code, capsys, states):
+    shop, link = a_repo(code / "work", "shop"), code / "private" / "shop"
+    link.symlink_to(shop, target_is_directory=True)
+    ours(table("work", code / "work") + table("me", code / "private"))
+    assert who(capsys, shop) == TEAM
+    assert who(capsys, link) == (
+        f"two logins could pay for it: [login.me] for {link}, and [login.work] for {shop}. It is the same code, so "
+        "both would have to be the same one")
+    assert who(capsys, shop, link).startswith("two logins could pay for it: ")  # that is one repository
+
+
+def test_what_git_cannot_say_is_not_taken_for_a_folder_without_git(code, capsys, monkeypatch, states):
+    """Then nobody knows where this code comes from. It could be that of a repository that has a login."""
+    shop, copy, notes = a_repo(code / "work", "shop"), code / "copy", a_repo(code / "private", "notes")
+    sh(shop, "worktree", "add", "-q", str(copy))
+    ours(table("work", code / "work"))
+    assert (who(capsys, copy), who(capsys, notes)) == (TEAM, MAX)
+    unsure = f"nobody can tell whose code is in {copy}: git rev-parse failed: "
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    for root in copy, copy / "src":
+        assert who(capsys, root).startswith(unsure) and "ownership" in who(capsys, root)
+    assert who(capsys, shop).startswith(f"nobody can tell whose code is in {shop}: ")
+    monkeypatch.delenv("GIT_TEST_ASSUME_DIFFERENT_OWNER")
+    shop.rename(code / "work" / "shop-2")
+    for root in copy, copy / "src":
+        assert who(capsys, root).startswith(unsure) and "shop" in who(capsys, root)
+    assert (who(capsys, code / "work" / "shop-2"), who(capsys, notes)) == (TEAM, MAX)
+    monkeypatch.setattr(laststand, "find_tool", lambda name: None)
+    assert who(capsys, copy) == f"{unsure}git not found"
+    ours("")  # without a table there is only one login, and nobody has to know
+    assert who(capsys, copy) == who(capsys, notes) == MAX
+
+
+def test_a_copy_is_found_out_where_git_does_not_look(code, capsys, monkeypatch, states):
+    """It goes up no further than to the folders that this names, nor to another disk. And what it ignores in a copy is
+    no part of it."""
+    shop, copy = a_repo(code / "work", "shop", **{".gitignore": "gen/\n"}), code / "copy"
+    sh(shop, "worktree", "add", "-q", str(copy))
+    write(copy, "gen/app.py", "x = 1\n" * 60)
+    ours(table("work", code / "work"))
+    assert who(capsys, copy / "gen") == TEAM
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(copy))
+    assert who(capsys, copy / "src") == TEAM
+
+
+def test_where_a_copy_comes_from_can_be_unknown(code, capsys, states):
+    """A repository can have its git folder elsewhere, and that does not say where the repository itself is."""
+    shop, copy = a_repo(code / "work", "shop"), code / "copy"
+    (code / "gits").mkdir()
+    sh(shop, "init", "-q", f"--separate-git-dir={code / 'gits' / 'shop.git'}")
+    sh(shop, "worktree", "add", "-q", str(copy))
+    ours(table("work", shop))
+    assert who(capsys, shop) == TEAM
+    said = who(capsys, copy)
+    assert said.startswith(f"nobody can tell where the repository is that {copy} comes from: ")
+    assert str(code / "gits" / "shop.git") in said
+    ours("")
+    assert who(capsys, copy) == MAX
+
+
+def test_a_submodule_can_have_a_login_of_its_own(code, capsys, states):
+    """git keeps what it knows about it in the project around it. That is no reason to take it for a part of that."""
+    lib, shop, copy = a_repo(code, "lib"), a_repo(code / "work", "shop"), code / "copy"
+    for root, *args in (shop, "submodule", "add", "-q", str(lib), "lib"), (shop, "commit", "-q", "-m", "lib"), (
+            shop / "lib", "worktree", "add", "-q", str(copy)):
+        sh(root, "-c", "protocol.file.allow=always", *args)
+    ours(table("work", code / "work") + table("me", shop / "lib"))
+    of_me = "your Claude pro plan (me)"
+    assert (who(capsys, shop), who(capsys, shop / "lib"), who(capsys, copy)) == (TEAM, of_me, of_me)
+    ours(table("work", code / "work"))
+    assert who(capsys, copy) == TEAM
+
+
+def test_a_submodule_in_a_copy_goes_by_what_the_copy_comes_from(code, capsys, states):
+    lib, shop, copy = a_repo(code, "lib"), a_repo(code / "work", "shop"), code / "copy"
+    for root, *args in (shop, "submodule", "add", "-q", str(lib), "lib"), (shop, "commit", "-q", "-m", "lib"), (
+            shop, "worktree", "add", "-q", str(copy)), (copy, "submodule", "update", "-q", "--init"):
+        sh(root, "-c", "protocol.file.allow=always", *args)
+    ours(table("work", shop))
+    assert who(capsys, copy / "lib") == who(capsys, copy) == TEAM and who(capsys, lib) == MAX
+
+
+NO_COPY = "Jobs would work right in there, because git knows no commit of it, and see all of it"
+
+
+def test_without_a_commit_the_sessions_see_all_that_is_in_the_folder(code, capsys, states):
+    """Also what git does not list, such as another repository. Once there is a commit, they get a copy without that."""
+    new, client = code / "new", code / "new" / "clients" / "one"
+    write(new, "notes/app.py", "x = 1\n" * 60 + "# TODO: one\n")
+    write(client, "app.py", "x = 1\n")
+    ours(table("work", client))
+    said = f"[login.work] names {client}, and that is only a part of {new}. {NO_COPY}. Name all of it, or "
+    assert who(capsys, new).startswith(said) and who(capsys, client) == TEAM
+    assert who(capsys, new / "notes") == MAX  # it is not in there
+    a_repo(client.parent, "one")
+    assert who(capsys, new).startswith(said)
+    sh(new, "init", "-q", "-b", "main")
+    assert who(capsys, new).startswith(said)
+    write(new, ".gitignore", "clients/\n")
+    assert who(capsys, new).startswith(said)
+    sh(new, "add", "notes", ".gitignore")
+    sh(new, "commit", "-q", "-m", "init")
+    assert who(capsys, new) == MAX and who(capsys, client) == TEAM
+    later = a_repo(new / "later", "client")  # in a folder that nobody has committed
+    ours(table("work", later))
+    assert who(capsys, new / "later").startswith(f"[login.work] names {later}, and that is only a part of ")
+    assert who(capsys, new) == MAX
+
+
+def test_a_copy_of_another_repository_is_a_part_of_the_folder_as_well(code, capsys, states):
+    """It has the code of a login that nobody has named the folder for."""
+    shop, notes, plain = a_repo(code / "work", "shop"), a_repo(code / "private", "notes"), code / "plain"
+    copy, inside = plain / "some" / "copy", code / "work" / "plain" / "notes"
+    ours(table("work", code / "work"))
+    for root, place in (notes, plain / "notes"), (notes, inside), (a_repo(code, "x"), plain / "node_modules" / "x"):
+        sh(root, "worktree", "add", "-q", "--detach", str(place))
+    assert (who(capsys, plain), who(capsys, inside.parent)) == (MAX, TEAM)
+    for place in copy, plain / ".hidden" / "copy":  # the sessions can read what a scan does not look at
+        sh(shop, "worktree", "add", "-q", "--detach", str(place))
+        assert who(capsys, plain) == (
+            f"[login.work] pays for {place}, and that is only a part of {plain}. {NO_COPY}. Run laststand for each "
+            "project in there")
+        sh(shop, "worktree", "remove", str(place))
+    assert who(capsys, plain) == MAX
+
+
+@pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
+def test_a_part_can_be_named_through_a_link(code, capsys, states):
+    mono, plain, link = a_repo(code, "mono", **{"client/app.py": "x = 1\n"}), code / "plain", code / "link"
     write(plain, "client/app.py", "x = 1\n")
-    ours(table("work", plain / "client"))
-    with pytest.raises(RuntimeError, match="only a part of "):
-        pays(plain)
-    assert pays(plain / "client") == "work"
+    ours(table("work", link))
+    for root in mono, plain:
+        link.unlink(missing_ok=True)
+        link.symlink_to(root / "client", target_is_directory=True)
+        assert who(capsys, root).startswith(f"[login.work] names {link}, and that is only a part of ")
+
+
+def test_upper_and_lower_case_are_the_same_where_the_disk_says_so(code, capsys, states):
+    mono = a_repo(code, "mono", **{"client/app.py": "x = 1\n"})
+    if not (other := type(mono)(str(mono).swapcase())).exists():
+        pytest.skip("they are not the same here")
+    ours(table("work", other))
+    assert who(capsys, mono) == TEAM
+    ours(table("work", mono))
+    assert who(capsys, other) == TEAM
+    ours(table("work", other / "CLIENT"))
+    assert who(capsys, mono).startswith("[login.work] names ") and " only a part of " in who(capsys, mono)
 
 
 @pytest.mark.skipif(not hasattr(os, "getuid"), reason="only there a folder is told by its number")
@@ -784,6 +967,8 @@ def test_nobody_has_to_wait_for_an_answer(capsys, monkeypatch, code):
         assert [thread.daemon for thread in waiting] == [True]  # or Python itself would wait for it in the end
     finally:
         never.set()
+        for thread in waiting:
+            thread.join(10)
 
 
 def test_a_folder_that_is_not_there_is_named(four, capsys, states, paid):

@@ -2059,7 +2059,7 @@ def preflight(login: Login) -> tuple[str, str]:
         unsure = "", f"`claude auth status` gave no usable answer about {table}, so nobody knows who would pay"
         nobody = (f"nobody is logged in for {table}. To do so, run `claude` once with "
                   f"CLAUDE_CONFIG_DIR={login.folder}")
-        if not login.folder.is_dir():  # `claude` would make it
+        if not os.path.isdir(login.folder):  # `claude` would make it
             return "", nobody
     try:
         version = claude_cli(["--version"], login).stdout
@@ -2247,7 +2247,7 @@ class Login:
     @property
     def gone(self) -> str:
         """If a name is wrong, another login pays for what was meant. That must not go unnoticed."""
-        missing = [as_typed(folder) for folder in self.repos if not folder.is_dir()]
+        missing = [as_typed(folder) for folder in self.repos if not os.path.isdir(folder)]
         return f"[login.{self.name}] names what is not there: {some(missing)}" if missing else ""
 
 
@@ -2262,31 +2262,100 @@ def same_folder(one: Path, other: Path) -> bool:
     return one.resolve() == other.resolve()  # not every file system gives its files numbers
 
 
-def login_for(root: Path, logins: list) -> Login:
-    """The one login that pays for this repository: that of the closest folder that the user has named, or else the
-    normal one. The sessions see all of a repository, so no part of it can have another login. And a copy made with
-    `git worktree` has the same code as the repository that it comes from. So both places count."""
-    named = [(login, folder) for login in logins for folder in login.repos if folder.is_dir()]
-    in_git, places = _git_can_protect(root), {root: root}  # where to look -> what to call it
-    if in_git:
-        top, common = (Path(root, fact(root, "rev-parse", what)).resolve() for what in (
-            "--show-toplevel", "--git-common-dir"))
-        places = {top: top, common: common.parent if common.name == ".git" else common}
+def as_reached(name: str) -> Path:
+    """The path to a folder, with the links that somebody has typed or gone through. The system does not remember those.
+    But a link in ~/work belongs to what is in ~/work, wherever it leads."""
+    here = Path(os.environ.get("PWD", ""))  # the shell knows. Or nobody has told it that this is another folder now
+    path = (here if here.is_absolute() and same_folder(here, Path.cwd()) else Path.cwd()) / name
+    back = len(path.parts) - [*reversed(path.parts), ".."].index("..")  # with that, a link is left where it leads to
+    return Path(*path.parts[:back]).resolve().joinpath(*path.parts[back:])
+
+
+def checkout(folder: Path) -> Path | None:
+    """The closest folder at or above this one that has a `.git`. git itself looks no further than to the end of a disk,
+    nor beyond what GIT_CEILING_DIRECTORIES names."""
+    return next((above for above in (folder, *folder.parents) if os.path.lexists(above / ".git")), None)
+
+
+def git_folder(top: Path) -> Path:
+    """The one that all checkouts of this repository share. If git cannot say which that is, this is no folder without
+    git: it could be a copy of any repository."""
+    if not (said := fact(top, "rev-parse", "--git-common-dir")):
+        try:
+            said = git(top, "rev-parse", "--git-common-dir", check=True)
+        except RuntimeError as e:
+            raise RuntimeError(f"nobody can tell whose code is in {as_typed(top)}: {e}") from None
+    return Path(top, said).resolve()
+
+
+def comes_from(top: Path) -> Path:
+    """The main checkout of the repository that this one belongs to, which can be itself. If it is bare, its folder."""
+    common = git_folder(top)
+    # A submodule has its git folder in that of the project around it. Asked in a copy, git may not say where it is.
+    if place := fact(top, f"--git-dir={common}", "config", "core.worktree"):
+        return Path(common, place).resolve()
+    if common.name == ".git":
+        return common.parent
+    if fact(top, f"--git-dir={common}", "config", "--type=bool", "core.bare") == "true":
+        return common
+    if same_folder(Path(top, fact(top, "rev-parse", "--git-dir")), common):
+        return top
+    raise RuntimeError(f"nobody can tell where the repository is that {as_typed(top)} comes from: git only knows that "
+                       f"it keeps {as_typed(common)}. Run laststand in the repository itself")
+
+
+def login_for(root: Path, logins: list, paths=(), copied: bool = True) -> Login:
+    """The one login that pays for this folder: that of the closest one that the user has named, or else the first. The
+    same code can have several places, and all of them count: the `paths` that lead here, and the repository that a copy
+    made with `git worktree` comes from. And all that the sessions see has to have the same login. That is the whole
+    repository if they get a copy of it, and else what is in this folder."""
+    named = [(login, folder) for login in logins for folder in login.repos if os.path.isdir(folder)]
+    if not named:
+        return logins[0]
+    top = checkout(root)
+
+    def closest(place: Path) -> Login | None:
+        return next((login for above in (place, *place.parents) for login, folder in named
+                     if same_folder(above, folder)), None)
     found = {}
-    for login, folder in named:
-        if (fact(folder, "rev-parse", "--show-prefix") and state_dir(folder) == state_dir(root) if in_git
-                else any(same_folder(above, root) for above in folder.parents)):
-            raise RuntimeError(f"[login.{login.name}] names {as_typed(folder)}, and that is only a part of this "
-                               "repository. The sessions see all of it, so name all of it")
-    for place, name in places.items():
-        if login := next((login for above in (place, *place.parents) for login, folder in named
-                          if same_folder(above, folder)), None):
-            found.setdefault(login, name)
+    for place in *paths, root, *([comes_from(top)] if top else []):
+        if login := closest(place):
+            found.setdefault(login, place)
     if len(found) > 1:
         raise RuntimeError("two logins could pay for it: " + ", and ".join(
-            f"[login.{login.name}] for {as_typed(name)}" for login, name in found.items())
-            + ", where it comes from. Name this folder for one of them")
-    return next(iter(found), logins[0])
+            f"[login.{login.name}] for {as_typed(place)}" for login, place in found.items())
+            + ". It is the same code, so both would have to be the same one")
+    # What is left is a submodule in a copy of a project: git keeps it with the project.
+    login = next(iter(found), top and closest(git_folder(top)) or logins[0])
+    if not copied:
+        all_have(login, root, logins, named, paths)
+        return login
+    for other, folder in named:
+        inside = checkout(place := folder.resolve())
+        if (inside not in (None, place) and same_folder(git_folder(inside), git_folder(top))
+                and not fact(place, "check-ignore", ".")):
+            raise RuntimeError(f"[login.{other.name}] names {as_typed(folder)}, and that is only a part of this "
+                               "repository. The sessions see all of it, so name all of it")
+    return login
+
+
+def all_have(login: Login, root: Path, logins: list, named: list, paths) -> None:
+    """A RuntimeError if anything in this folder has another login."""
+    why = (f"only a part of {as_typed(root)}. Jobs would work right in there, because git knows no commit of it, and "
+           "see all of it")
+    for other, folder in named:
+        if any(same_folder(above, root) for above in folder.resolve().parents):
+            raise RuntimeError(f"[login.{other.name}] names {as_typed(folder)}, and that is {why}. Name all of it, or "
+                               "run laststand for each project in there")
+    for place, folders, files in os.walk(root):
+        folders[:] = [name for name in folders if name != ".git"]
+        # With such a folder, a repository is at home here. With a file of that name, it can come from anywhere.
+        if ".git" in files and (inside := Path(place)) != root:
+            other = login_for(inside, logins, [path / inside.relative_to(root) for path in paths])
+            if other != login:
+                whose = f"[login.{other.name}]" if other.name else "your normal login"
+                raise RuntimeError(f"{whose} pays for {as_typed(inside)}, and that is {why}. Run laststand for each "
+                                   "project in there")
 
 
 class NoStart(RuntimeError):
@@ -4355,7 +4424,7 @@ def settings(typed: dict, root: Path, ask=None) -> argparse.Namespace:
                             *(f"[job.{name}]" for name in own["job"]
                               if waits or name not in theirs["job"] or name in BUILT_IN["job"])]))
     files = ", ".join(f"{file} ({', '.join(what)})" for file, what in listed if what)
-    rest = dict(task=[], write_task=[], yes=False, again=False, why=False, executor="claude", logins=logins,
+    rest = dict(task=[], write_task=[], yes=False, again=False, why=False, executor="claude", logins=logins, paths={},
                 commits_in_all=without_them.get("max-commits", found["max-commits"]))
     waits = f"{', '.join(waits)} of {their_file}" if waits else ""
     return argparse.Namespace(files=files, waits=waits, **rest | typed | {option.replace("-", "_"): value or []
@@ -4869,18 +4938,20 @@ def main(argv=None) -> int:
     # The CLI can be a script that starts `node`. Windows would look for that in the repository first.
     os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
 
-    roots = [Path(name).resolve() for name in ([names] if isinstance(names, str) else [*names, *more])]
-    for root in roots:
+    typed["paths"] = paths = {}  # folder -> the paths that somebody has typed for it
+    for name in [names] if isinstance(names, str) else [*names, *more]:
+        root = Path(name).resolve()
         if not root.is_dir():
             say(f"error: {root} is not a directory", sys.stderr)
             return 2
+        paths.setdefault(root, []).append(as_reached(name))
     # With --json, stdout is for the document alone, and all that is for people goes where the errors go. So somebody
     # can still read the plan and answer the question, while a program reads the result.
     code, found, only = 0, {}, typed.pop("json", False)
     with contextlib.redirect_stdout(sys.stderr) if only else contextlib.nullcontext():
         try:
             with stoppable():
-                code, found = act(typed, list(dict.fromkeys(roots)))
+                code, found = act(typed, list(paths))
                 if code == 2:  # the tests fail already
                     raise RuntimeError(found["stop"])
         except KeyboardInterrupt:  # before the first job; during one, execute() handles it
@@ -5041,7 +5112,7 @@ class Plan:
         if self.mock:
             return NOBODY, ""
         try:
-            login = login_for(self.root, self.args.logins)
+            login = login_for(self.root, self.args.logins, self.args.paths.get(self.root, ()), self.s.is_git)
         except RuntimeError as e:
             return "", str(e)
         self.login = self.logins.setdefault(login, login)
