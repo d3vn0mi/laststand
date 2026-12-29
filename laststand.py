@@ -3486,7 +3486,9 @@ class Run:
         """Clean up, however it has ended. Returns the record, also if it could not be written: it has cost something,
         and there may be a branch to look at."""
         self.close()
-        if not self.code and not any(j["status"].startswith("ok") for j in self.log):
+        if not self.log and self.code != 130 and not self.ours:
+            self.code = 2  # no job has started
+        elif not self.code and not any(j["status"].startswith("ok") for j in self.log):
             self.code = 1  # nothing was delivered
         r = self.record(self.stop, self.code)
         try:
@@ -3496,10 +3498,14 @@ class Run:
             r["notes"].append(f"the report could not be completed: {e}")
         return dict(r, report=str(self.report))
 
+    @property
+    def ours(self) -> bool:
+        """Whether a mistake of ours has ended this run."""
+        return self.crash is not None and not isinstance(self.crash, (RuntimeError, OSError))
+
     def confess(self) -> None:
-        """Raise what has ended this run if it is a mistake of ours, once all else is done: its traceback helps to find
-        it."""
-        if self.crash is not None and not isinstance(self.crash, (RuntimeError, OSError)):
+        """Raise that, once all else is done: its traceback helps to find it."""
+        if self.ours:
             raise self.crash
 
     def record(self, stop: str, code: int) -> dict:
@@ -4686,7 +4692,7 @@ def main(argv=None) -> int:
         try:
             with stoppable():
                 code, found = act(typed, list(dict.fromkeys(roots)))
-                if code == 2:  # the tests fail already
+                if code == 2:  # no job has started
                     raise RuntimeError(found["stop"])
         except KeyboardInterrupt:  # before the first job; during one, execute() handles it
             say("interrupted, " + ("nothing was removed" if typed["cmd"] == "clean" else "no job was started"))
@@ -5383,19 +5389,18 @@ class Several:
 
     def over(self, stop: str, crashed: bool) -> None:
         """Say what all runs have brought together, and put their records into one document."""
-        runs, budget, ends = [plan.record for plan in self.plans if plan.record], self.budget, []
-        for plan in self.plans:
-            ends.append((plan.record["exit"], plan.record["stop"]) if plan.record else
-                        (1, self.without.setdefault(plan.root, f"its turn has not come: {stop}")))
-        codes, reasons = map(set, zip(*ends, strict=True))
-        begun = any(r["jobs"] for r in runs)
+        runs, budget = [plan.record for plan in self.plans if plan.record], self.budget
+        reasons = {plan.record["stop"] if plan.record else
+                   self.without.setdefault(plan.root, f"its turn has not come: {stop}") for plan in self.plans}
+        begun, fine = any(r["jobs"] for r in runs), len(runs) == len(self.plans) and not any(r["exit"] for r in runs)
         say()
         for plan in self.plans if begun else ():
             say(f"{self.name(plan)}: {in_short(plan.record) if plan.record else self.without[plan.root]}")
-        code = 130 if HURRY else int(crashed or any(codes)) if begun or crashed else 2
+        code = 130 if HURRY else int(crashed or not fine) if begun or crashed else 2
         if code == 2 and not stop:
             stop = (reasons.pop() if len(reasons) == 1 else
-                    "needs setup: the tests of none of these repositories can judge the jobs" if codes == {2} else
+                    "needs setup: the tests of none of these repositories can judge the jobs"
+                    if all(why.startswith("needs setup: ") for why in reasons) else
                     "no job could start in any of these repositories")
         say(f"done: {in_all(runs)}")
         say(f"spent: {budget.fmt(budget.spent)} of {budget.fmt(budget.total)} ({budget.spent / budget.total:.0%})"

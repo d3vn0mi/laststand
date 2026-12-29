@@ -919,7 +919,7 @@ def test_no_job_has_started_if_each_has_another_reason(tested, capsys, monkeypat
         move(self, commit)
     monkeypatch.setattr(laststand.Bench, "move", moved)
     code, r, err = ran(capsys, *roots, "-b", "2M", "--only", "todo", "--test", WITH)
-    assert code == r["exit"] == 2 and [one["exit"] for one in r["repositories"]] == [2, 1] and turns == []
+    assert code == r["exit"] == 2 and [one["exit"] for one in r["repositories"]] == [2, 2] and turns == []
     assert err.endswith("\nerror: no job could start in any of these repositories\n")
     for root, one in zip(roots, r["repositories"], strict=True):
         assert f"\nnote: without {root}: {one['stop']}\n" in err
@@ -927,6 +927,23 @@ def test_no_job_has_started_if_each_has_another_reason(tested, capsys, monkeypat
     code, r, err = ran(capsys, *roots, "-b", "2M", "--only", "todo", "--test", WITH)
     assert code == r["exit"] == 2 and err.endswith(f"\nerror: {r['repositories'][0]['stop']}\n") and turns == []
     assert "git worktree failed: no space left" in r["stop"]
+
+
+@pytest.mark.parametrize("why", ["the deadline has come", "git worktree failed: no space left"])
+def test_a_single_run_without_a_job_ends_in_the_same_way(tested, capsys, monkeypatch, why):
+    root, shift, move = tested("one", 1), [0], laststand.Bench.move
+    monkeypatch.setattr(time, "time", lambda now=time.time: now() + shift[0])
+
+    def moved(self, commit):
+        if why.startswith("git"):
+            raise RuntimeError(why)
+        shift[0] = 3600
+        move(self, commit)
+    monkeypatch.setattr(laststand.Bench, "move", moved)
+    monkeypatch.setattr(laststand, "run_claude", lambda *_, **__: pytest.fail("it has started"))
+    code, r, err = ran(capsys, root, "-b", "2M", "--only", "todo", "--test", WITH, "--deadline", "30m")
+    assert code == r["exit"] == 2 and r["jobs"] == [] and r["stop"] == f"stopped before the first job: {why}"
+    assert err.endswith(f"\nerror: {r['stop']}\n") and err.count(r["stop"]) == 1
 
 
 @pytest.mark.parametrize("over", [laststand.OVERAGE, laststand.LIMIT])
@@ -1021,7 +1038,7 @@ def test_who_pays_is_the_same_for_all(tmp_path, capsys, monkeypatch, turns, over
     assert code == r["exit"] == 1 and [turn.name for turn in turns] == ["one", "two"]
     assert [one["repo"] for one in r["repositories"]] == list(map(str, roots)) and r["stop"] == why
     last = r["repositories"][2]
-    assert (last["stop"], last["exit"], last["jobs"]) == (f"its turn has not come: {why}", 1, []) and not r["left_out"]
+    assert (last["stop"], last["exit"], last["jobs"]) == (f"its turn has not come: {why}", 2, []) and not r["left_out"]
     out = call(capsys, "run", *roots, "-b", "2M", "--yes", "--only", "todo", "--again")[1].split("\nreport: ")[-1]
     assert f", stopped: {why}\n" in out.split(f"\nrepository 2 of 3: {roots[1]}: ")[1]
     assert not laststand.copies_in(laststand.state_dir(roots[2]) / "bench")
@@ -1145,8 +1162,10 @@ def test_a_mistake_of_ours_is_raised_before_the_first_job_as_well(tmp_path, caps
         call(capsys, "run", *roots, "-b", "2M", "--yes", "--executor", "mock", "--after-run", "a sign")
     assert turns == [] and capsys.readouterr().out.endswith("\ndone: no job has started\n"
                                                             "spent: 0 tokens of 2.0M tokens (0%)\n")
-    assert [(r["exit"], r["stop"]) for r in told] == [(1, "crashed: KeyError: 'ours'")]
     assert [len(records(root)) for root in roots] == [1, 0]
+    with pytest.raises(KeyError, match="ours"):  # Python ends with 1 then, and for a single one that is the same
+        call(capsys, "run", roots[1], "-b", "2M", "--yes", "--executor", "mock", "--after-run", "a sign")
+    assert [(r["exit"], r["stop"]) for r in told] == [(1, "crashed: KeyError: 'ours'")] * 2
 
 
 def test_whoever_interrupts_a_run_that_begins_ends_all_of_it(tmp_path, capsys, monkeypatch, turns):

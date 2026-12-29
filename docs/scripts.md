@@ -16,7 +16,7 @@ repository with tests needs `--test` or `--no-test` as well, and what a `laststa
 |---|---|
 | `0` | The run has delivered something. For the other commands: there is something to show |
 | `1` | It has delivered nothing, or an outage, a limit or a crash has stopped it, or its report could not be completed. Or it has not begun: there was nothing to do, the budget is too small for any job, or somebody has said no |
-| `2` | No job has started. The last line of stderr that begins with `error: ` says why: a mistake in an option or in a settings file, tests that fail already, a limit that is reached, another run in the same repository |
+| `2` | No job has started. The last line of stderr that begins with `error: ` says why: a mistake in an option or in a settings file, tests that fail already or that take until the deadline, a limit that is reached, another run in the same repository, a full disk |
 | `130` | Somebody has interrupted it |
 
 With [several repositories](how-it-works.md#several-repositories), it is `0` if each one in the plan has delivered
@@ -182,7 +182,7 @@ The last one goes to a [public service](https://docs.ntfy.sh), and everybody who
 |---|---|
 | `LASTSTAND_SUMMARY` | What the run has brought, such as `4 verified, 2 unverified, 0 parked, 4 reports, $0.039 of $0.050 spent`. No word in it comes from the repository or from a model |
 | `LASTSTAND_EXIT` | The exit code |
-| `LASTSTAND_REPORT` | The report |
+| `LASTSTAND_REPORT` | The report. If the disk is full, it can be that there is none |
 | `LASTSTAND_RECORD` | The record, as [described above](#run) |
 | `LASTSTAND_BRANCH` | The branch, or nothing |
 
