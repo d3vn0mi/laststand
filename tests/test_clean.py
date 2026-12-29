@@ -320,6 +320,20 @@ def test_what_nobody_has_a_record_of_goes_only_if_nothing_is_lost(shop, calib, m
         code, out, _ = clean(capsys, shop, "-y", *options)
         assert (code, out[0], left(shop)) == (0, "clean: nothing can go", before)
         assert out[1].endswith(": 3 commits are in no other branch, and the last one is not from a run here")
+    sh(shop, "tag", "kept", r["branch"])
+    sh(shop, "branch", "-D", r["branch"])
+    assert clean(capsys, shop)[1][1] == f"remove: 4 files of run {r['stamp']}: nobody knows any more what it has made"
+    sh(shop, "branch", r["branch"], "kept")
+    take(shop, r["branch"], "squash")
+    assert clean(capsys, shop, "-y")[0] == 0 and left(shop) == ([], [])
+
+
+def test_a_file_with_a_new_name_is_seen_as_well(shop, calib, monkeypatch, capsys):
+    def work(folder, *_):
+        (folder / "src/a.py").rename(folder / "src/z.py")
+    r = do(shop, calib, monkeypatch, "docs", work=work)
+    before = left(shop)
+    assert clean(capsys, shop, "-y")[0] == 0 and left(shop) == before
     take(shop, r["branch"], "squash")
     assert clean(capsys, shop, "-y")[0] == 0 and left(shop) == ([], [])
 
@@ -349,9 +363,10 @@ def test_work_that_waits_on_a_server_stays(shop, calib, monkeypatch, capsys):
     assert sh(shop, "rev-parse", there) == r["tip"]  # nobody touches that
 
 
-def test_what_is_on_a_server_as_well_is_not_the_only_copy(shop, calib, monkeypatch, capsys, asked):
+@pytest.mark.parametrize("where", ["refs/remotes/origin/{}", "refs/tags/kept"])
+def test_what_is_somewhere_else_as_well_is_not_the_only_copy(shop, calib, monkeypatch, capsys, asked, where):
     r = do(shop, calib, monkeypatch, "bughunt")
-    sh(shop, "update-ref", f"refs/remotes/origin/{r['branch']}", r["branch"])
+    sh(shop, "update-ref", where.format(r["branch"]), r["branch"])
     asked[:] = ["y"]
     code, out, _ = clean(capsys, shop, "--all")
     assert asked == ["\nRemove 1 branch and 4 files? [y/N] "] and not [line for line in out if "note" in line]
@@ -445,6 +460,17 @@ def test_a_file_that_is_in_use_does_not_keep_the_others(shop, calib, monkeypatch
     monkeypatch.undo()
 
 
+def test_what_somebody_else_has_deleted_meanwhile_is_gone(shop, calib, monkeypatch, capsys, asked):
+    r = do(shop, calib, monkeypatch, "bughunt")
+    take(shop, r["branch"], "merge")
+
+    def meanwhile():
+        (laststand.state_dir(shop) / f"report-{r['stamp']}.md").unlink()
+        return "y"
+    asked[:] = [meanwhile]
+    assert clean(capsys, shop)[0] == 0 and left(shop) == ([], [])
+
+
 def test_while_a_run_is_going_on_nothing_goes(shop, calib, monkeypatch, capsys, asked):
     take(shop, do(shop, calib, monkeypatch, "bughunt")["branch"], "merge")
     before = left(shop)
@@ -522,7 +548,8 @@ def test_nothing_else_goes(shop, calib, monkeypatch, capsys):
     state = laststand.state_dir(shop)
     others = ["agreed", "notes.md", "report-mine.md", "report-20261229.md", "report-20261229-061613-mine.md",
               "report-20261229-061613.txt", "20261229-061613-mine.txt", "out/mine.txt", "out/20261229-0616-mine.txt",
-              "out/20261299-061613-mine.txt", "work/20261229-061613-a.txt", "bench/20261229-061613-a.txt"]
+              "out/20261229-061613.txt", "out/my-20261229-061613-a.txt", "out/20261299-061613-mine.txt",
+              "work/20261229-061613-a.txt", "bench/20261229-061613-a.txt"]
     for name in others:
         write(state, name)
     before = {path: path.read_bytes() for path in state.rglob("*") if path.is_file() and r["stamp"] not in path.name}
