@@ -2164,8 +2164,18 @@ def time_to_burn(windows: list) -> str:
     return f"{int(minutes)}m" if minutes < 120 else "2h"
 
 
+@dataclass(frozen=True)
 class Login:
-    """Who pays for the jobs, and what is left of that. Asked once, however many repositories there are."""
+    """Who pays for the jobs, and what is left of that. Asked once, however many repositories there are. One with a name
+    is a [login.NAME] of the user: Claude Code keeps it in that folder, and it pays for all that is in `repos`."""
+    name: str = ""
+    folder: Path | None = None
+    repos: tuple = ()
+
+    @property
+    def env(self) -> dict:
+        """What tells Claude Code which login to use."""
+        return {"CLAUDE_CONFIG_DIR": str(self.folder)} if self.folder else {}
 
     @functools.cached_property
     def who(self) -> tuple[str, str]:
@@ -2174,6 +2184,44 @@ class Login:
     @functools.cached_property
     def windows(self) -> tuple[list, bool]:
         return usage(self.who[0])
+
+
+def same_folder(one: Path, other: Path) -> bool:
+    """Whether two paths lead to the same folder, however they are spelt."""
+    try:
+        first, second = os.stat(one), os.stat(other)
+    except OSError:
+        return False
+    if first.st_ino and second.st_ino:
+        return os.path.samestat(first, second)
+    return one.resolve() == other.resolve()  # not every file system gives its files numbers
+
+
+def login_for(root: Path, logins: list) -> Login:
+    """The one login that pays for this repository: that of the closest folder that the user has named, or else the
+    normal one. The sessions see all of a repository, so no part of it can have another login. And a copy made with
+    `git worktree` has the same code as the repository that it comes from. So both places count."""
+    named = [(login, folder) for login in logins for folder in login.repos if folder.is_dir()]
+    in_git, places = _git_can_protect(root), {root: root}  # where to look -> what to call it
+    if in_git:
+        top, common = (Path(root, fact(root, "rev-parse", what)).resolve() for what in (
+            "--show-toplevel", "--git-common-dir"))
+        places = {top: top, common: common.parent if common.name == ".git" else common}
+    found = {}
+    for login, folder in named:
+        if (fact(folder, "rev-parse", "--show-prefix") and state_dir(folder) == state_dir(root) if in_git
+                else any(same_folder(above, root) for above in folder.parents)):
+            raise RuntimeError(f"[login.{login.name}] names {as_typed(folder)}, and that is only a part of this "
+                               "repository. The sessions see all of it, so name all of it")
+    for place, name in places.items():
+        if login := next((login for above in (place, *place.parents) for login, folder in named
+                          if same_folder(above, folder)), None):
+            found.setdefault(login, name)
+    if len(found) > 1:
+        raise RuntimeError("two logins could pay for it: " + ", and ".join(
+            f"[login.{login.name}] for {as_typed(name)}" for login, name in found.items())
+            + ", where it comes from. Name this folder for one of them")
+    return next(iter(found), logins[0])
 
 
 class NoStart(RuntimeError):
@@ -3773,6 +3821,24 @@ def some_patterns(value) -> list:
     return patterns
 
 
+def a_folder(value) -> Path:
+    """One that is the same wherever somebody types."""
+    try:
+        path = Path(a_line(value)).expanduser()
+    except RuntimeError as e:  # nobody knows where that is
+        raise ValueError(str(e)) from None
+    if not path.is_absolute():
+        raise ValueError(f'"{short(value)}" has to begin with {"a drive" if WINDOWS else "/"} or ~. Or it would be '
+                         "another folder each time")
+    return path
+
+
+def some_folders(value) -> tuple:
+    if not isinstance(value, list):
+        raise TypeError
+    return tuple(a_folder(folder) for folder in value)
+
+
 def some_endings(value) -> list:
     endings = [f".{word.removeprefix('.').lower()}" for word in a_list(value)]
     if not all(re.fullmatch(r"\.[\w+-]+", ending) for ending in endings):
@@ -3831,7 +3897,11 @@ JOB = {
     "per-token": ("a number from 0 to 1,000", lambda value: a_measure(value, 1000)),
 }
 SOURCES = {"files": "path", "items": "1", "each": "1"}  # where jobs come from, and what is in the braces for each
-TABLES = ("settings", "job", "mode", "model")
+TABLES = ("settings", "job", "mode", "model", "login")
+LOGIN = {
+    "folder": ("a folder, such as ~/.claude-work", a_folder),
+    "repos": ('a list of folders, such as ["~/work"]', some_folders),
+}
 MODEL = {"price": "dollars for a million input tokens, from 0.001 to 1,000,000",
          "quality": "a number from 0.001 to 1,000,000, such as 0.6 for haiku and 1 for opus"}
 MODEL_NAME = re.compile(r"[a-z0-9][\w.:/@-]{0,199}(\[1m\])?", re.I | re.A)  # it goes to a command line
@@ -3931,6 +4001,43 @@ def read_model(label: str, name: str, table: dict) -> dict:
         if key not in model:
             raise RuntimeError(f"{label} needs a {key}: {takes}")
     return model
+
+
+def read_logins(tables: dict) -> list:
+    """The normal login of Claude Code, and then those that the user has named."""
+    logins = [Login()]
+    for name, table in tables.items():
+        label = f"{own_file()}: [login.{short(name)}]"
+        if not re.fullmatch(r"[\w-]{1,31}", name):
+            raise RuntimeError(f"{label}: the name can only have letters, digits, - and _")
+        for key in (*table, *LOGIN):
+            if key not in LOGIN:
+                raise RuntimeError(f"{label} {short(key)}: there is no such key. {closest(key, LOGIN)}")
+            if key not in table:
+                raise RuntimeError(f"{label} has no {key}. That takes {LOGIN[key][0]}")
+        login = Login(name, **{key: read_value(f"{label} ", key, value, LOGIN) for key, value in table.items()})
+        for folder, other in itertools.product(login.repos, logins):
+            if any(folder == named or same_folder(folder, named) for named in other.repos):
+                raise RuntimeError(f"{label} repos: {as_typed(folder)} is there for [login.{other.name}] as well. Only "
+                                   "one login can pay for it")
+        logins.append(login)
+    return logins
+
+
+def login_tables() -> dict:
+    """Only the logins of the user's own file, for what goes without its other settings. Who pays is not one of them:
+    code that has a login of its own must not go through another one because of an option, or of a mistake."""
+    file = HOME / "config.toml"
+    try:
+        return read_file(file, own_file(), own=True).get("login", {})
+    except RuntimeError:
+        if file.is_file() and b"login" in file.read_bytes():
+            raise
+        return {}  # it is about something else
+
+
+def own_logins() -> list:
+    return read_logins(login_tables())
 
 
 def read_job(label: str, name: str, table: dict, folder: str = "") -> dict:
@@ -4044,7 +4151,9 @@ def settings(typed: dict, root: Path, ask=None) -> argparse.Namespace:
     start_over()
     built_in, nothing = BUILT_IN["settings"], dict.fromkeys(TABLES, {})
     own, theirs, folder, their_file, above = nothing, nothing, root, "", ""
-    if not typed.get("no_config"):
+    if typed.get("no_config"):
+        own = nothing | {"login": login_tables()}
+    else:
         own = nothing | read_file(HOME / "config.toml", own_file(), own=True)
         folder = next((f for f in folders_above(root) if os.path.lexists(f / "laststand.toml")), root)
         their_file = os.path.relpath(folder / "laststand.toml", root)
@@ -4052,7 +4161,7 @@ def settings(typed: dict, root: Path, ask=None) -> argparse.Namespace:
         above = fact(folder, "rev-parse", "--show-prefix") if any(theirs.values()) else ""
     for model, table in own["model"].items():
         MODELS[model] = read_model(f"{own_file()}: [model.{short(model)}]", model, table)
-    changes = {}
+    logins, changes = read_logins(own["login"]), {}
     for name, table in own["job"].items():
         label = f"{own_file()}: [job.{short(name)}]"
         changes[name] = read_job(label, name, table)
@@ -4139,7 +4248,7 @@ def settings(typed: dict, root: Path, ask=None) -> argparse.Namespace:
                             *(f"[job.{name}]" for name in own["job"]
                               if waits or name not in theirs["job"] or name in BUILT_IN["job"])]))
     files = ", ".join(f"{file} ({', '.join(what)})" for file, what in listed if what)
-    rest = dict(task=[], write_task=[], yes=False, again=False, why=False, executor="claude",
+    rest = dict(task=[], write_task=[], yes=False, again=False, why=False, executor="claude", logins=logins,
                 commits_in_all=without_them.get("max-commits", found["max-commits"]))
     waits = f"{', '.join(waits)} of {their_file}" if waits else ""
     return argparse.Namespace(files=files, waits=waits, **rest | typed | {option.replace("-", "_"): value or []
