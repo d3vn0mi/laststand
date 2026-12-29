@@ -10,6 +10,7 @@ settled.
 
 ### Added
 
+- Scans include Dart source files by default and recognise matching `*_test.dart` files.
 - **Your tests decide what lands.** laststand finds the command that runs them, for make, npm, pnpm, Yarn, Bun, pytest,
   unittest, Django, Go, Cargo, Maven, Gradle, sbt, Swift, .NET, Composer, PHPUnit, RSpec and Rake. The plan names it.
   `--test` names another one, and `--no-test` goes without. Before the first job, the tests have to pass on your last
