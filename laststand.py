@@ -3844,14 +3844,16 @@ def as_typed(path: Path) -> str:
 
 
 def in_a_command(path: Path) -> str:
-    """A path that can be copied into a command line. If not all of it can be seen, or if the shells on Windows do not
-    agree on what it means between quotes, the user has to fill it in."""
-    if one_line(str(path)) != str(path) or WINDOWS and re.search("[$%`]", str(path)):
+    """A path that can be copied into a command for git. The user has to fill it in if not all of it can be seen, or if
+    the shells on Windows may not agree on what it means."""
+    if one_line(str(path)) != str(path):
         return "FOLDER"
+    typed = path.as_posix() if WINDOWS else as_typed(path)
+    if re.fullmatch(r"~?[\w./:+-]+", typed, re.A):
+        return typed
     if WINDOWS:
-        return str(path) if re.fullmatch(r"[\w.:\\/+-]+", str(path)) else f'"{path}"'
-    typed = as_typed(path)
-    return typed if re.fullmatch(r"~?[\w./+-]+", typed, re.A) else shlex.quote(str(path))
+        return f'"{typed}"' if re.fullmatch(r"[\w #&'()+,./:;=@\[\]^{}~-]+", typed) else "FOLDER"
+    return shlex.quote(str(path))
 
 
 def own_file() -> str:

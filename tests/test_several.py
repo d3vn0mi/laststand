@@ -177,11 +177,14 @@ def test_a_folder_can_be_copied_into_a_command(tmp_path, monkeypatch, name, type
 
 
 @pytest.mark.parametrize("name, typed", [
-    (r"C:\work\shop", r"C:\work\shop"), (r"C:\my shop", r'"C:\my shop"'), (r"C:\R&D", r'"C:\R&D"'),
-    (r"C:\a^b", r'"C:\a^b"'), (r"C:\a(1)", r'"C:\a(1)"'), (r"C:\$work", "FOLDER"), (r"C:\%work%", "FOLDER"),
-    (r"C:\a`b", "FOLDER"), ("C:\\sh\u200bop", "FOLDER")])
+    (r"C:\work\shop", "C:/work/shop"), (r"\\nas\work\shop", "//nas/work/shop"), (r"C:\my shop", '"C:/my shop"'),
+    (r"C:\R&D", '"C:/R&D"'), (r"C:\a^b", '"C:/a^b"'), (r"C:\a(1)", '"C:/a(1)"'), (r"C:\it's c#", '"C:/it\'s c#"'),
+    (r"C:\USERS~1\@me", '"C:/USERS~1/@me"'), ("C:\\gr\u00f6\u00dfe", '"C:/gr\u00f6\u00dfe"'), (r"C:\$work", "FOLDER"),
+    (r"C:\%work%", "FOLDER"), (r"C:\a`b", "FOLDER"), (r"C:\a!b", "FOLDER"), ("C:\\sh\u200bop", "FOLDER"),
+    ("C:\\a\u201d; calc; \u201cb", "FOLDER"), ("C:\\a\u201eb", "FOLDER")])
 def test_a_folder_can_be_copied_into_a_command_on_windows(monkeypatch, name, typed):
-    """There are several shells there. No quotes keep all of them from putting something else into the last ones."""
+    """There are several shells there. They do not agree on what a backslash means, on what they replace between quotes,
+    nor on what a quote is: for PowerShell, those of a book are some as well."""
     monkeypatch.setattr(laststand, "WINDOWS", True)
     assert laststand.in_a_command(PureWindowsPath(name)) == typed
 
