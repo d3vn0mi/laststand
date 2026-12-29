@@ -2010,8 +2010,12 @@ PER_TOKEN = "billed per token"  # what preflight() says about an account that ha
 def logged_in(*options: str) -> dict:
     """What `claude auth status` says, or nothing if that is no usable answer. It also names the user and their
     organization: never print it whole."""
+    extra, named = extra_args(), []
+    for word, value in itertools.zip_longest(extra, extra[1:]):  # a file for the jobs can name another payer
+        if word.startswith("--settings=") or word == "--settings" and value:
+            named = [word if "=" in word else f"{word}={value}"]  # in one word, or a list could go on with the next one
     try:
-        auth = json.loads(claude_cli([*options, "auth", "status"]).stdout)
+        auth = json.loads(claude_cli([*options, *named, "auth", "status"]).stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return {}
     return auth if isinstance(auth, dict) else {}
@@ -2035,7 +2039,8 @@ def preflight() -> tuple[str, str]:
         return "unknown (`claude auth status` gave no usable answer)", ""
     if not auth.get("loggedIn"):
         return "", ("`claude` is only logged in by your own settings of it (`env` or `apiKeyHelper`), and no job reads "
-                    "those. Set the same in the environment of laststand" if logged_in().get("loggedIn") else
+                    "those. Set the same in the environment, or give the jobs a file with it: "
+                    "LASTSTAND_CLAUDE_ARGS='--settings FILE'" if logged_in().get("loggedIn") else
                     "claude is not logged in: run `claude` once to log in")
     if method == "claude.ai":
         return f"your Claude {auth.get('subscriptionType') or ''} plan".replace("  ", " "), ""
@@ -2049,8 +2054,8 @@ def preflight() -> tuple[str, str]:
     for name in "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN":  # a plan can be behind that
         if os.environ.get(name):
             return f"the account behind the token in {name}", ""
-    return (f"an API account, {PER_TOKEN} (sign-in from an Anthropic profile). {unused}; to use it, run `claude` and "
-            "log in with /login"), ""
+    return (f"the account behind a token from an Anthropic profile or from settings, probably {PER_TOKEN}. {unused}; "
+            "to use it, take that token out of the settings, or run `claude` and log in with /login"), ""
 
 
 def at_time(then: float, now: float) -> str:
@@ -2211,7 +2216,7 @@ def extra_args() -> list:
     try:
         return shlex.split(text.replace("\\", "\\\\") if WINDOWS else text)  # it would eat the backslashes of a path
     except ValueError as e:
-        raise ValueError(f"LASTSTAND_CLAUDE_ARGS: {e}") from None
+        raise RuntimeError(f"LASTSTAND_CLAUDE_ARGS: {e}") from None
 
 
 def run_claude(prompt: str, cwd, model: str, write: bool, max_usd: float, timeout: float,
@@ -4671,10 +4676,7 @@ class Plan:
     def check(self) -> None:
         """Who pays, and what is left of that? A RuntimeError if a run cannot start."""
         args = self.args
-        try:
-            extra_args()
-        except ValueError as e:
-            raise RuntimeError(e) from None
+        extra_args()
         self.mock, self.models = args.executor == "mock", args.models
         self.payer, self.problem = ("nobody, this is a mock run", "") if self.mock else preflight()
         self.endless = not (args.thrifty or args.deadline or self.mock)

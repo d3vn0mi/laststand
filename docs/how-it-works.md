@@ -372,7 +372,8 @@ Isolated sessions do not load `CLAUDE.md` either, so editing jobs are told to fo
 `CLAUDE.md`, `AGENTS.md` or `CONTRIBUTING.md`, whichever it has.
 
 `LASTSTAND_CLAUDE_ARGS` holds extra options for `claude`, for example `--effort low`. They can also weaken the
-isolation, so choose them with care.
+isolation, so choose them with care. With `--settings FILE`, all jobs read that file, for example for an `apiKeyHelper`
+or the gateway of a company, and the plan names the payer that this leads to. Give the whole path of the file.
 
 ## Learning
 

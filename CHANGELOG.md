@@ -14,8 +14,10 @@ settled.
   counts the user's own settings, and no job reads those. So with Bedrock or a key named there (`env`, `apiKeyHelper`),
   it said that this would pay, while the jobs went through your Claude plan, or failed if there was none. If nobody is
   logged in without these settings, the run now says so and does not start.
-- An API account that is used because of an Anthropic profile, such as that of `ant auth login`, is called that. It was
-  "the account behind the token in your environment", and that it is billed per token went unsaid.
+- The same with a settings file that you give to the jobs yourself, with `--settings` in `LASTSTAND_CLAUDE_ARGS`: a key
+  or a cloud that it names pays, and now the plan says so.
+- A token that is not in the environment, but in settings or in an Anthropic profile, such as that of `ant auth login`,
+  is called that. It was "the token in your environment", and that it is probably billed per token went unsaid.
 
 ## [0.3.0] - 2026-12-29
 
