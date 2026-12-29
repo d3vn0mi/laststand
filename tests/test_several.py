@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -316,6 +317,18 @@ def test_clean_goes_through_several_repositories_in_turn(used, capsys):
     assert lines[2:4] == ["removed: 2 files", f"repository 2 of 3: {three}: earlier runs have left nothing here"]
     assert lines[4] == f"repository 3 of 3: {two}: 2 files can go" and lines[6:] == ["removed: 2 files"]
     assert [test_clean.left(root) for root in used] == [([], [])] * 3
+
+
+def test_what_is_gone_can_be_brought_back_from_anywhere(tmp_path, capsys, monkeypatch):
+    roots = [sized(tmp_path, name, 0) for name in ("one", "my shop")]
+    Team(monkeypatch, work=todo)
+    assert call(capsys, "run", *roots, "-b", "2M", "--yes", "--only", "todo")[0] == 0
+    before = [branches(root) for root in roots]
+    out = call(capsys, "clean", "--all", "--yes", *roots)[1]
+    assert all(before) and [branches(root) for root in roots] == [[], []]
+    for command in re.findall("to bring it back, as long as git still has it: (.*)", out):
+        subprocess.run(command, shell=True, check=True, cwd=tmp_path)
+    assert [branches(root) for root in roots] == before
 
 
 def test_each_repository_has_a_question_of_its_own(used, capsys, asked):

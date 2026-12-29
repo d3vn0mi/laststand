@@ -4791,14 +4791,15 @@ def left_here(root: Path, state: Path, everything: bool) -> list:
             for part in rest.judge(state, root, others, used, everything)]
 
 
-def clean(root: Path, everything: bool, sure: bool, name: str = "clean") -> tuple[int, dict]:
-    """Show what earlier runs have left behind, ask, and remove it. Returns the exit code, and what has gone wrong."""
-    state = state_dir(root)
+def clean(root: Path, everything: bool, sure: bool, name: str = "") -> tuple[int, dict]:
+    """Show what earlier runs have left behind, ask, and remove it. If this is one of several repositories, it has a
+    `name`. Returns the exit code, and what has gone wrong."""
+    state, title = state_dir(root), name or "clean"
     with run_lock(root) if state.is_dir() else contextlib.nullcontext():
         rests = left_here(root, state, everything)
         go, stay = [rest for rest in rests if rest.goes], [rest for rest in rests if not rest.goes]
         total = amount(*size(go))
-        say(f"{name}: {total or 'nothing'} can go" if rests else f"{name}: earlier runs have left nothing here")
+        say(f"{title}: {total or 'nothing'} can go" if rests else f"{title}: earlier runs have left nothing here")
         for rest in stay:
             say(f"keep: {rest}: {rest.why}")
         if more := sum(rest.more for rest in stay):
@@ -4826,11 +4827,12 @@ def clean(root: Path, everything: bool, sure: bool, name: str = "clean") -> tupl
             if (lost := len(only_there(root, go, open_ends))) > count:
                 raise RuntimeError(f"by now, this would remove the only copy of {many(lost, 'commit')}. "
                                    "So nothing was removed")
-        return remove(root, go, rests)
+        return remove(root, go, rests, f" -C {in_a_command(root)}" if name else "")
 
 
-def remove(root: Path, go: list, there: list) -> tuple[int, dict]:
-    """Remove what is left of these runs, one after the other. `there` is all that is left by now."""
+def remove(root: Path, go: list, there: list, where: str) -> tuple[int, dict]:
+    """Remove what is left of these runs, one after the other. `there` is all that is left by now, and `where` is what
+    git needs in a command that is to work from anywhere."""
     ends = {name: end for rest in go for name, end in rest.branches.items()}
     alone = only_there(root, go, list(ends.values()))
     note_signals()  # from now on, none can hit in the middle of a run
@@ -4845,7 +4847,7 @@ def remove(root: Path, go: list, there: list) -> tuple[int, dict]:
         say(f"removed: {gone}")
     for name, end in ends.items():
         if end in alone and not any(name in rest.branches for rest in go):
-            say(f"note: to bring it back, as long as git still has it: git branch {name} {end[:12]}")
+            say(f"note: to bring it back, as long as git still has it: git{where} branch {name} {end[:12]}")
     for why in stays:
         say(f"note: {one_line(why)}")
     if HURRY and any(now):
