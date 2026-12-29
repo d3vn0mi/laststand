@@ -64,7 +64,8 @@ credits you unless you prefer not to be named.
   works](docs/how-it-works.md#tested) for a command that uses a container.
 - By itself, the `laststand.toml` of a repository can only say which files are off limits, which of the jobs that you
   want are welcome, which file types count as source, and that a run may make fewer commits. It can never name a model
-  or a budget. The plan says what it has set, and with `--no-config` it is not read.
+  or a budget. The plan says what it has set, and with `--no-config` it is not read. In a run over several repositories,
+  that of each counts for this one alone, and so do its goal, its tests and its jobs.
 - For a goal, a command that runs the tests, and [jobs of its own](docs/jobs.md), it needs your yes. laststand shows
   you all of them in full, each line with a mark in front, and the commands last. What is longer than your window comes
   in parts. Your answer goes for exactly this text, in this folder, as long as the repository comes from the same

@@ -82,7 +82,8 @@ laststand stops and tells you. If you want another kind of job there, name it wi
 exception: with `--only` or `--skip` you have named the jobs yourself, so the lists in both files do not count.
 
 A repository has one file. If you run laststand for a folder further down, the closest `laststand.toml` above it
-counts, and the others do not.
+counts, and the others do not. If you name [several repositories](how-it-works.md#several-repositories), the file of
+each only counts there.
 
 If both files have a table for the same kind of job, the one of the repository counts, as a whole. Only for a
 [kind that is built in](jobs.md#changing-what-is-built-in), each key counts by itself.

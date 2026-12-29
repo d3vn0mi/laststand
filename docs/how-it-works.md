@@ -361,6 +361,53 @@ both, it buys the editing job. If the review is in the plan, the others leave it
 and the time as well if there is a deadline. How much there really is to review is only known when it starts, so its
 price can still change then. If too little is left, it is skipped, and the report says so.
 
+## Several repositories
+
+`scan`, `plan`, `run` and `clean` take the folders of several repositories, such as `~/code/*/` for all in `~/code`.
+This is a plan for three small ones (shortened):
+
+```text
+$ laststand plan ~/code/shop ~/code/site ~/code/tools ~/code/notes -b 300k --deadline 2h
+plan: 26 jobs in 3 repositories, for 282.6k tokens of the 285.0k tokens that it may spend (99%), one repository after the other, in about 3 min
+budget: 300.0k tokens, 5% of it in reserve, mode burn, done in 2 h at most
+    ...
+repository 1 of 3: ~/code/tools
+plan: 8 of 9 jobs, for 83.4k tokens of the 95.0k tokens that it may spend (88%), in about 1 min with up to 4 at a time
+    ...
+repository 2 of 3: ~/code/site
+plan: 9 of 10 jobs, for 99.4k tokens of the 100.8k tokens that it may spend (99%), in about 1 min with up to 4 at a time
+    ...
+repository 3 of 3: ~/code/shop
+plan: 9 of 15 jobs, for 99.9k tokens of the 102.2k tokens that it may spend (98%), in about 2 min with up to 4 at a time
+    ...
+note: a run makes at most 15 commits, 5 of them here, because somebody has to review them. --max-commits changes that
+note: without ~/code/notes: it is not a git repository with at least one commit
+```
+
+**What they share.** The budget, the time and the commits are for all of them together. They get their turns one after
+the other, the smallest first, and each may have what is left, divided by how many are still to come. Here, `tools`
+may spend a third of the 285k tokens, and needs 83.4k. Half of the rest is for `site`, and `shop` gets what is left
+then. So what one does not need goes on, and most of it to the biggest, which has the most to do. In the run, the real
+costs count instead of the estimates. What a repository gets on top only buys jobs that the plan has shown for it. If
+there are more repositories than commits, the bigger ones get them.
+
+**First, the tests of all of them run**, right after your yes. That costs no tokens. Where they [cannot judge the
+jobs](#tested), no job starts, and that part of the budget is for the others. If that came out later, nobody might be
+left to use it.
+
+**What you type is for all of them**, `--test` and `--task` as well. What differs belongs in the
+[`laststand.toml`](settings.md) of each, such as its command for the tests. What stands in there says nothing about
+the others.
+
+**What is wrong with one only leaves out that one**, and a note says why: it is no git repository, another run is
+using it, there is a mistake in its settings, or nothing to do. Of two folders that belong to the same repository,
+only the first one counts. A folder that does not exist is probably a typing mistake: then nothing begins at all.
+
+**A limit, an outage or Ctrl-C is for all.** The run ends, and those whose turn has not come are named in the end.
+Until all is over, no other run can begin in any of these repositories.
+
+Each has a branch, a report and a record of its own, as if you had started it there alone. `clean` asks for each.
+
 ## Sessions
 
 Every job is a new session of Claude Code, started with `--restricted --strict-mcp-config` and only the file
