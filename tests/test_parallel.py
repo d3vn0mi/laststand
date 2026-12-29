@@ -712,7 +712,7 @@ def test_no_job_starts_that_would_miss_the_deadline(repo, calib, monkeypatch):
     Team(monkeypatch)
     learned(calib, "opus", 200)  # 100 seconds for one of these jobs
     r = run(repo, calib, reports(2), 1, deadline=time.time() + 60)
-    assert r["jobs"] == [] and r["stop"] == "deadline reached" and r["exit"] == 1
+    assert r["jobs"] == [] and r["stop"] == "deadline reached" and r["exit"] == 2
     r = run(repo, calib, reports(2), 1, deadline=time.time() + 200)
     assert len(r["jobs"]) == 2
 
