@@ -4323,14 +4323,14 @@ def left_here(root: Path, state: Path, everything: bool) -> list:
             for part in rest.judge(state, root, others, used, everything)]
 
 
-def clean(root: Path, everything: bool, sure: bool) -> tuple[int, dict]:
+def clean(root: Path, everything: bool, sure: bool, name: str = "clean") -> tuple[int, dict]:
     """Show what earlier runs have left behind, ask, and remove it. Returns the exit code, and what has gone wrong."""
     state = state_dir(root)
     with run_lock(root) if state.is_dir() else contextlib.nullcontext():
         rests = left_here(root, state, everything)
         go, stay = [rest for rest in rests if rest.goes], [rest for rest in rests if not rest.goes]
         total = amount(*size(go))
-        say(f"clean: {total or 'nothing'} can go" if rests else "clean: earlier runs have left nothing here")
+        say(f"{name}: {total or 'nothing'} can go" if rests else f"{name}: earlier runs have left nothing here")
         for rest in stay:
             say(f"keep: {rest}: {rest.why}")
         if more := sum(rest.more for rest in stay):
@@ -4384,6 +4384,32 @@ def remove(root: Path, go: list, there: list) -> tuple[int, dict]:
         say("interrupted, the rest stays")
         return 130, {}
     return (2, {"stop": "not all of it could be removed"}) if stays else (0, {})
+
+
+def clean_in_turn(roots: list, everything: bool, sure: bool) -> tuple[int, dict]:
+    """The same for several repositories, each with a question of its own. Returns the worst of the exit codes."""
+    handlers = {sig: signal.getsignal(sig) for sig in STOP_SIGNALS}
+    codes, wrong, places = [0], [], {}
+    for number, root in enumerate(roots, 1):
+        name = f"repository {number} of {len(roots)}: {as_typed(root)}"
+        try:
+            if (first := places.setdefault(state_dir(root), root)) != root:
+                say(f"{name}: it belongs to the same repository as {as_typed(first)}")
+                continue
+            code, found = clean(root, everything, sure, name)
+        except KeyboardInterrupt:
+            code, found = 130, {}
+        except (RuntimeError, OSError) as e:
+            say(f"{name}: {e}")
+            code, found = 2, {"stop": str(e)}
+        if code == 130 or HURRY:
+            say("interrupted, nothing more was removed")
+            return 130, {}
+        for sig, handler in handlers.items():  # remove() only notes signals. The next question has to end with one
+            signal.signal(sig, handler)
+        codes.append(code)
+        wrong += found.values()
+    return max(codes), {"stop": wrong[0] if len(set(wrong)) == 1 else "not all of it could be removed"}
 
 
 # ----------------------------------------------------------------- command line
@@ -4573,7 +4599,8 @@ def act(typed: dict, roots: list) -> tuple[int, dict]:
         init(root)
         return 0, {}
     if typed["cmd"] == "clean":
-        return clean(root, typed["all"], typed["yes"])
+        return (clean_in_turn(roots, typed["all"], typed["yes"]) if len(roots) > 1 else
+                clean(root, typed["all"], typed["yes"]))
     ask = agree if is_terminal(sys.stdin) and is_terminal(sys.stdout) else None
     if len(roots) > 1:
         with contextlib.ExitStack() as locks:
