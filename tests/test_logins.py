@@ -331,7 +331,7 @@ def test_nobody_is_asked_about_a_folder_that_is_not_there(tmp_path, capsys, star
     ({"authMethod": "api_key"}, "an API key would pay"),
     ({"authMethod": "api_key_helper", "apiKeySource": "apiKeyHelper"}, "the key from apiKeyHelper would pay"),
     ({"authMethod": "third_party", "apiProvider": "bedrock"}, "your bedrock account would pay"),
-    ({"authMethod": "oauth_token"}, "an Anthropic profile would pay"),
+    ({"authMethod": "oauth_token"}, "a token from an Anthropic profile or from settings would pay"),
     ({"authMethod": "new"}, "something that `claude` calls new would pay"),
     ({"configDirectory": "/somewhere/else"}, "`claude` uses /somewhere/else here, and not the folder of [login.work]"),
     ({"configDirectory": None}, "`claude` does not say which folder it uses, and it has to be that of [login.work]"),

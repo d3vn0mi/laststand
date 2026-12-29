@@ -1007,7 +1007,9 @@ BEDROCK = {"loggedIn": True, "authMethod": "third_party", "apiProvider": "bedroc
      "paid by: an API account, billed per token (key from apiKeyHelper). Your Claude plan is not used\n"),
     (BEDROCK, "paid by: your bedrock account"),
     ({"loggedIn": True, "authMethod": "oauth_token", "apiProvider": "firstParty"},
-     "paid by: an API account, billed per token (sign-in from an Anthropic profile). Your Claude plan is not used; "),
+     "paid by: the account behind a token from an Anthropic profile or from settings, probably billed per token. Your "
+     "Claude plan is not used; "),
+    ({"loggedIn": True, "authMethod": "new"}, "paid by: unknown (`claude` calls it new)\n"),
     ("not json", "paid by: unknown"),
 ])
 def test_plan_says_who_pays_and_never_who_you_are(repo, monkeypatch, capsys, auth, expected):
@@ -1037,7 +1039,26 @@ def test_what_stands_in_the_users_settings_of_claude_code_does_not_pay(repo, mon
     assert laststand.main(["run", str(repo), "-b", "2M", "-y"]) == 2
     assert capsys.readouterr().err == (
         "error: `claude` is only logged in by your own settings of it (`env` or `apiKeyHelper`), and no job reads "
-        "those. Set the same in the environment of laststand\n")
+        "those. Set the same in the environment, or give the jobs a file with it: LASTSTAND_CLAUDE_ARGS='--settings "
+        "FILE'\n")
+
+
+@pytest.mark.parametrize("extra, passed", [
+    ("--effort low --settings '/my own.json'", ["--settings=/my own.json"]), ("", []), ("--effort low --add-dir x", []),
+    ("--settings=/my.json --add-dir x", ["--settings=/my.json"]), ("--effort low --settings", [])])
+def test_who_pays_is_asked_with_the_settings_that_the_jobs_get(repo, monkeypatch, capsys, extra, passed):
+    """For a key that a script gives out, that is the way. Other options do not matter, and one that takes a list would
+    take `auth status` as well. That can start a session."""
+    asked = []
+
+    def cli(args, login, timeout=30):
+        asked.append(args)
+        said = "2.1.358 (Claude Code)" if args == ["--version"] else json.dumps(KEY_LOGIN)
+        return subprocess.CompletedProcess(args, 0, said, "")
+    monkeypatch.setattr(laststand, "claude_cli", cli)
+    monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", extra)
+    assert laststand.main(["plan", str(repo), "-b", "2M"]) == 0 and "paid by: an API account" in capsys.readouterr().out
+    assert asked == [["--version"], ["--restricted", *passed, "auth", "status"]]
 
 
 def test_the_prompt_names_the_payer(repo, monkeypatch):
