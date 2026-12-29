@@ -137,6 +137,13 @@ def test_what_a_plan_leaves_out_has_a_line_too(shop, capsys):
     assert re.match(r"plan: none of the \d+ jobs fits into the \$0\.000 that it may spend\n", out)
 
 
+def test_a_plan_says_if_most_of_the_budget_has_nothing_to_go_to(shop, capsys):
+    note = r"\nnote: only \d% of the budget has work to go to\. Add jobs with --task / --write-task, or let --smart "
+    assert len(re.findall(note, said(capsys, "plan", shop, "-b", "100M", "--max-commits", "99")[1])) == 1
+    assert not re.findall(note, said(capsys, "plan", shop, "-b", "100M", "--mode", "conserve")[1])  # it is meant so
+    assert not re.findall(note, said(capsys, "plan", shop, "-b", "$0.0001", "--deadline", "2h")[1])  # nothing fits
+
+
 def test_the_question_comes_last(shop, capsys, monkeypatch):
     """After all that is worth knowing before one answers it. Who has to listen to all of it does not go back."""
     asked = []
