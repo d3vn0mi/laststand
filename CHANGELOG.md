@@ -24,6 +24,7 @@ settled.
   error, and exit code 2, as if no job had started.
 - `scan`, `init` and the message about a folder that is none showed the name of a folder as it is. One with control
   characters in it, such as a cloned repository can bring along, could hide or fake lines in the terminal.
+- In a folder that has been deleted in the meantime, laststand now says so. Before, it ended with a traceback.
 
 ## [0.3.0] - 2026-12-29
 

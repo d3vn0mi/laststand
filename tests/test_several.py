@@ -1061,6 +1061,14 @@ def test_a_report_that_cannot_be_written_takes_nobodys_turn(tmp_path, capsys, mo
     assert "could not be completed: [Errno 28] No space" in r["repositories"][0]["notes"][-1]
 
 
+def test_that_no_job_has_started_stays_true_without_a_report(tested, capsys, monkeypatch):
+    root = tested("one", 1, BROKEN)
+    full_disk(monkeypatch, laststand.state_dir(root))
+    code, out, err = call(capsys, "run", root, "-b", "2M", "--yes", "--only", "todo", "--test", WITH)
+    assert code == 2 and err.startswith("error: needs setup: ") and err.count("\n") == 1
+    assert "\nnote: the report could not be completed: [Errno 28] No space left on device\n" in out
+
+
 def test_a_run_that_cannot_begin_takes_nobodys_turn(tmp_path, capsys, monkeypatch, turns):
     roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))]
     full, make = ["one"], Run.__init__
