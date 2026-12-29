@@ -8,6 +8,11 @@ settled.
 
 ## [Unreleased]
 
+### Added
+
+- [Use cases](https://github.com/d3vn0mi/laststand/blob/main/docs/use-cases.md): six situations, with a real run
+  for each, and what it got wrong.
+
 ### Changed
 
 - More kinds of files that usually hold secrets are kept from the models: SSH keys, key stores, `.netrc`, `.npmrc`,

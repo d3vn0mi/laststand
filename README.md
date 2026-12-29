@@ -35,6 +35,7 @@ next. On GitHub, this page describes the `main` branch, which can be ahead of th
 
 [Install](#install) ·
 [Quick start](#quick-start) ·
+[Use cases](https://github.com/d3vn0mi/laststand/blob/main/docs/use-cases.md) ·
 [Options](#options) ·
 [How it decides](#how-it-decides) ·
 [Safety](#safety) ·
@@ -128,6 +129,10 @@ the two is parked: it stays off the branch, and you get its changes as a patch, 
 | Get a question answered | `laststand run -b 300k --deadline 1h -t "Compare three ways to rate limit our API"` |
 | Get your own change made | `laststand run -b 500k --deadline 1h -w "Port the config loader to TOML"` |
 | Try everything without spending | `laststand run -b 2M --executor mock -y` |
+
+**[Use cases](https://github.com/d3vn0mi/laststand/blob/main/docs/use-cases.md)** goes through six situations, from a limit
+that resets soon to a project without tests, with a real run for each: what it cost, what it brought, and what it got
+wrong.
 
 You can run it again whenever there is something left to use up. It does not buy the same twice: what it has done is not
 offered again before the code has changed, nor while its work waits for your review. And it learns from you. Kinds of

@@ -17,6 +17,7 @@ ROOT = Path(laststand.__file__).resolve().parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 PAGES = sorted(p.relative_to(ROOT).as_posix() for p in [*ROOT.glob("*.md"), *ROOT.glob("docs/*.md")])
 SCRIPTS_PAGE = (ROOT / "docs/scripts.md").read_text(encoding="utf-8")
+USE_CASES = (ROOT / "docs/use-cases.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("tag, ok", [(f"v{laststand.VERSION}", True), ("v9.9.9", False)])
@@ -175,7 +176,7 @@ def test_the_page_names_every_variable_for_the_end_of_a_run():
     assert names(END.split("| Variable | Holds |")[1]) == set(re.findall(r'"(LASTSTAND_\w+)"', code))
 
 
-@pytest.mark.parametrize("example", [block for page in (README, SETTINGS_PAGE, JOBS_PAGE, SCRIPTS_PAGE)
+@pytest.mark.parametrize("example", [block for page in (README, SETTINGS_PAGE, JOBS_PAGE, SCRIPTS_PAGE, USE_CASES)
                                      for block in re.findall(r"^```toml\n(.*?)^```$", page, re.M | re.S)])
 def test_the_examples_of_settings_can_be_copied(repo, capsys, example):
     yours = any(word in example for word in ("[mode.", "[model.", "[job.", "models =", "after-run ="))
@@ -213,7 +214,7 @@ def test_links_between_documents_lead_somewhere(page):
 def commands(page):
     """What a page tells its readers to type: lines of an example, and words in the middle of a text."""
     text = (ROOT / page).read_text(encoding="utf-8")
-    examples = "\n".join(re.findall(r"(?ms)^```[^\n]*\n(.*?)^```", text))
+    examples = "\n".join(re.findall(r"(?ms)^```[^\n]*\n(.*?)^```", text)).replace("\\\n", " ")
     for line in re.findall(r"(?m)^(?:\$|) *(laststand .*)$", examples) + re.findall(r"`(laststand [^`\n]+)`", text):
         yield shlex.split(re.split(r" \d?[|>]", line)[0], comments=True)[1:]  # the rest is for the shell
 
@@ -222,7 +223,8 @@ def commands(page):
 def test_every_command_in_the_documents_works(page, repo, tmp_path):
     """At least laststand takes it. In burn mode, a run needs a deadline."""
     (tmp_path / "home").mkdir(exist_ok=True)
-    (tmp_path / "home/config.toml").write_text("[mode.friday]\ndeadline = '8h'\n")  # one of the examples
+    [kind] = re.findall(r"(?ms)^```toml\n(.*?)^```", USE_CASES)
+    (tmp_path / "home/config.toml").write_text(f"[mode.friday]\ndeadline = '8h'\n{kind}")  # two of the examples
     for words in commands(page):
         if words == ["--version"]:  # it ends the program
             continue
