@@ -670,13 +670,15 @@ LITTLE = "this spends little, on what is worth most. It shows you the plan first
 SMALL = "Claude does not say how many tokens you have left. So begin small, and look here again afterwards.\n"
 
 
-def test_a_mistake_in_the_options_for_claude_is_said_before_anybody_is_asked(capsys, monkeypatch, code):
-    """All logins are asked at the same time, and each of these threads would crash."""
+@pytest.mark.parametrize("command", [[], ["plan", "-b", "2M"], ["run", "-b", "2M", "--yes"]])
+def test_a_mistake_in_the_options_for_claude_is_said_before_anybody_is_asked(capsys, monkeypatch, code, command):
+    """Without a command, all logins are asked at the same time, and each of these threads would crash."""
     asked = []
     monkeypatch.setattr(laststand, "claude_cli", lambda args, login: asked.append(args))
-    ours("".join(table(name, code / "work" / name, folder=code) for name in ("one", "two")))
+    ours("".join(table(name, a_repo(code / "work", name), folder=code) for name in ("one", "two")))
     monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", "--settings my.json")
-    assert overview(capsys) == (
+    monkeypatch.chdir(code / "work" / "one")
+    assert call(capsys, *command) == (
         2, "", 'error: LASTSTAND_CLAUDE_ARGS: --settings takes the whole path of a file, and "my.json" is none\n')
     assert asked == []
 
