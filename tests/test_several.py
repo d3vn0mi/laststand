@@ -515,6 +515,22 @@ def test_jobs_that_one_repository_defines_are_only_for_that_one(tmp_path, capsys
         assert "docstrings" in second and "src/b.blade" in second
 
 
+def test_why_goes_by_the_jobs_of_each_repository(tmp_path, capsys, monkeypatch):
+    """A kind of job can be there in only one of them, or cost something else in there."""
+    theirs = {"laststand.toml": '[job.docstrings]\nfiles = ["src/*.py"]\nprompt = "Write docstrings in {path}."\n'
+                                "value = 50\n[job.todo]\ntokens = 12345\n"}
+    one, two = sized(tmp_path, "one", 1, **theirs), sized(tmp_path, "two", 2)
+    monkeypatch.setattr(laststand, "is_terminal", lambda stream: True)
+    monkeypatch.setattr(laststand, "agree", lambda text: True)
+
+    def sizes(*roots):
+        code, out, _ = call(capsys, "plan", *roots, "-b", "20M", "--why", "--skip", "commits")  # how many: it depends
+        assert code == 0
+        return [set(re.findall(r"\n +\S+ tokens = (.+)", part)) for part in out.split("\nrepository ")]
+    (of_one,), (of_two,), (_, first, second) = sizes(one), sizes(two), sizes(one, two)
+    assert any(size.startswith("12.3k to get going") for size in first) and first <= of_one and second <= of_two
+
+
 def test_a_goal_can_be_that_of_a_single_one(tmp_path, capsys, monkeypatch):
     """A repository can ask for one, and that says nothing about the others. One that somebody types is for all."""
     one = sized(tmp_path, "one", 1, **{"laststand.toml": '[settings]\ngoal = "fewer bugs"\n'})

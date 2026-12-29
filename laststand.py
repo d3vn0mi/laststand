@@ -5252,6 +5252,7 @@ class Several:
         first.show_counting()
         self.notes += [note for note in first.notes if all(note in plan.notes for plan in plans)]
         for plan in plans:
+            put_back(plan.tables)  # for --why
             say(f"\n{self.name(plan)}\nplan: {plan.headline()}")
             if len(goals) > 1 and plan.args.goal:
                 say(f"goal: {one_line(plan.args.goal)}")
