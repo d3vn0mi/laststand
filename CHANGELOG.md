@@ -12,6 +12,7 @@ settled.
 
 - [Use cases](https://github.com/d3vn0mi/laststand/blob/main/docs/use-cases.md): six situations, with a real run
   for each, and what it got wrong.
+- Scans include Dart source files by default and recognise matching `*_test.dart` files.
 
 ### Fixed
 
