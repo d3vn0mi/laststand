@@ -91,7 +91,8 @@ credits you unless you prefer not to be named.
   only read: an issue tracker, for example, lists what strangers have written.
 - Edits land on a separate branch. Nothing is merged or pushed.
 - `laststand clean` only removes branches of the repository, and files in its folder in `~/.laststand`, with names that
-  runs give. It follows no link, and a branch only goes if it still ends where it did when you were asked.
+  runs give. It follows no link. Once you have agreed, it looks at everything again, and what is not the same any more
+  stays. Only a change in the very moment in which a branch goes can escape it.
 
 ## What counts as a vulnerability
 

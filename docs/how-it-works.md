@@ -437,7 +437,8 @@ remove: laststand/20261227-220104: all of its work is in other branches
 Remove 2 branches and 19 files? [y/N]
 ```
 
-- **A branch** goes if other branches have all of its work, yours or those of a remote.
+- **A branch** goes if other branches have all of its work, yours or those of a remote. A pull request that git has
+  fetched is no branch: nobody needs to have agreed to that.
 - **Reports, answers and patches** stay as long as the branch of their run waits for you, here or on a server. They also
   stay for a week, because nobody can tell whether you have read them.
 - **With `--all`**, work that is in no other branch goes too, and the files of the last week. The question then says how
@@ -445,14 +446,22 @@ Remove 2 branches and 19 files? [y/N]
 - **Even then, a branch stays** with all files of its run if it is checked out, here or in another worktree, or if you
   have gone on with it: it ends with a commit that is in no other branch, and that no run here has made.
 
-Other branches have the work if they have its commits, or if each file was in one of them at some time just as the run
-has left it. So it is after a merge, and mostly after a squash, a rebase or a cherry-pick. But if you have changed the
-same files as well, nobody can tell, and the branch stays. Then delete it yourself with `git branch -D`, and `clean`
-takes the rest.
+After a merge, other branches have the commits of the run. A squash, a rebase and a cherry-pick make new ones. So
+`clean` also looks at the files. For each one that the branch has changed since the run began, there must be a commit in
+another branch that leaves it just like that. It has to be newer than the last change on the branch, and written since
+the run began. What others had before does not count: a run can take back a mistake, and then the file is as it was
+once.
+
+So a branch can stay although you have its work: if you have changed the same files as well, if you have put the work
+into an older commit of yours, or if there is no record of the run. Then delete it yourself with `git branch -D`, and
+`clean` takes the rest.
+
+A question can wait for hours. So `clean` looks at everything again once you have answered. What is not the same any
+more stays, and the exit code is 2. If git cannot read the repository, nothing goes.
 
 What you throw away with `--all` counts as [not wanted](#what-a-job-is-worth): such jobs are worth less here from then
-on. For each of these branches, the last lines have a command that brings it back. Do not wait with that: sooner or
-later, git deletes what is in no branch.
+on. If the commits of a branch are nowhere else, as after a squash, the last lines have a command that brings it back.
+Do not wait with that: sooner or later, git deletes what is in no branch.
 
 It never touches
 

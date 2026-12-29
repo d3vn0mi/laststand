@@ -17,6 +17,8 @@ settled.
 
 ### Fixed
 
+- If git has fetched the pull request with the work of a run, the next run no longer takes that for work that you have
+  kept. The jobs wait for your review, as they do without the pull request.
 - On Windows, laststand took `NUL` for a terminal with somebody in front of it. A run without `--yes` that is started
   that way, by a script for example, now ends with exit code 2 before `--smart` spends anything, as it does elsewhere.
 

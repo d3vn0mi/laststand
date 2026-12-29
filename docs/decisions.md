@@ -222,10 +222,14 @@ month, and still be wanted. But git knows [what has become of it](#12-git-says-w
 Once other branches have all of it, no work is lost with this one. By itself, `clean` only takes such branches. So it
 can stand in a script, with `--yes`.
 
+A squash makes a new commit, so there only the files can tell. It is not enough that another branch has had them like
+that at some time: a run that takes back a mistake leaves a file as it was before. So only what was written since the
+run began counts, and only if it is newer than the branch. Where in doubt, the branch stays.
+
 For reports, answers and patches there is no such trace. Nobody can tell whether you have read a file, not even after
 you have merged the branch: a patch in there is work that did not land. If they stayed for good, everybody would get
 used to `--all`, and that also takes work that waits. So they stay for a week, and the list says so.
 
-A branch that you have gone on with is yours, and not even `--all` takes it. The price is that some things stay which
-you do not need any more: if you have squashed the work and changed the same file, nobody can tell that it is in there.
-One `git branch -D` settles that.
+A branch that you have gone on with is yours, and not even `--all` takes it. The price of all this is that some things
+stay which you do not need any more: if you have squashed the work and changed the same file, nobody can tell that it is
+in there. One `git branch -D` settles that.
