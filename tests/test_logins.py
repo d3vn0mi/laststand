@@ -924,6 +924,19 @@ def test_what_ends_one_login_does_not_end_the_others(four, capsys, paid, turns, 
     assert f"\nrepository 4 of 4: {four[3]}, paid by {TEAM}: its turn has not come: {why}\n" in out
 
 
+def test_whoever_had_no_login_left_is_not_told_about_ctrl_c(four, capsys, paid):
+    """The turn of that one would not have come anyway."""
+    def work(name, live):
+        if name == "two":
+            live.over = laststand.LIMIT
+            return Result(False, 100, 0.01, error=laststand.LIMIT, outage=True)
+        return ctrl_c(live) if name == "three" else None
+    paid.work = work
+    code, r, _ = ran(capsys, *four, "-b", "2M", "-j", "1")
+    assert code == 130 and r["stop"] == "interrupted" and [one["stop"] for one in r["repositories"][1:]] == [
+        f"stopped: {laststand.LIMIT}", "interrupted", f"its turn has not come: {laststand.LIMIT}"]
+
+
 @pytest.mark.parametrize("last", ["three", "four"])
 def test_the_end_says_that_a_limit_was_reached_even_if_nobody_was_waiting(four, capsys, paid, last):
     """The last one of a login has cut its own work short. That is no reason to say that all is well."""
