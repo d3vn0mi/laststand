@@ -1040,12 +1040,11 @@ def test_what_stands_in_the_users_settings_of_claude_code_does_not_pay(repo, mon
     assert capsys.readouterr().err == (
         "error: `claude` is only logged in by your own settings of it (`env` or `apiKeyHelper`), and no job reads "
         "those. Set the same in the environment, or give the jobs a file with it: LASTSTAND_CLAUDE_ARGS='--settings "
-        "FILE'\n")
+        "~/FILE'\n")
 
 
 @pytest.mark.parametrize("extra, passed", [
-    ("--effort low --settings '/my own.json'", ["--settings=/my own.json"]), ("", []), ("--effort low --add-dir x", []),
-    ("--settings=/my.json --add-dir x", ["--settings=/my.json"]), ("--effort low --settings", [])])
+    ("", []), ("--effort low --add-dir x", []), ("--effort low --settings '{}' --add-dir x", ["--settings={}"])])
 def test_who_pays_is_asked_with_the_settings_that_the_jobs_get(repo, monkeypatch, capsys, extra, passed):
     """For a key that a script gives out, that is the way. Other options do not matter, and one that takes a list would
     take `auth status` as well. That can start a session."""

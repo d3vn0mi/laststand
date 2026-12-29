@@ -134,17 +134,53 @@ def test_oracle_session_gets_no_tools_at_all(fake_claude, plain, calib):
 
 def test_extra_cli_arguments_reach_the_session(fake_claude, monkeypatch, tmp_path):
     started = fake_claude("replay")
-    monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", "--settings '/a b'")
+    monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", "--append-system-prompt 'a b'")
     one_session("p", tmp_path, "haiku", False, 0.5, 60)
-    assert started()["args"][-2:] == ["--settings", "/a b"]
+    assert started()["args"][-2:] == ["--append-system-prompt", "a b"]
 
 
 @pytest.mark.parametrize("windows, text, path", [(True, r'"C:\my files\s.json"', r"C:\my files\s.json"),
                                                  (False, r"/my\ files/s.json", "/my files/s.json")])
 def test_a_backslash_in_the_extra_arguments_means_what_it_means_on_that_system(monkeypatch, windows, text, path):
     monkeypatch.setattr(laststand, "WINDOWS", windows)
-    monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", "--settings " + text)
-    assert laststand.extra_args() == ["--settings", path]
+    monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", "--plugin-dir " + text)
+    assert laststand.extra_args() == ["--plugin-dir", path]
+
+
+@pytest.fixture
+def settings_file(tmp_path, monkeypatch):
+    """One in the home folder, which is where it starts here as well."""
+    (tmp_path / "my own.json").write_text("{}", encoding="utf-8")
+    for name in "HOME", "USERPROFILE":
+        monkeypatch.setenv(name, str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    return tmp_path / "my own.json"
+
+
+@pytest.mark.parametrize("text", ["--settings '{}'", "--settings='{}'", "--settings '~/my own.json'"])
+def test_a_settings_file_for_the_jobs_has_the_same_path_everywhere(settings_file, monkeypatch, text):
+    monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", "--effort low " + text.format(settings_file) + " --add-dir x")
+    *before, settings, option, value = laststand.extra_args()
+    assert (before, option, value) == (["--effort", "low"], "--add-dir", "x")
+    assert settings.startswith("--settings=") and Path(settings.removeprefix("--settings=")) == settings_file
+
+
+def test_the_settings_for_the_jobs_need_no_file(monkeypatch):
+    monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", """--settings '{"env": {"A": "b"}}'""")
+    assert laststand.extra_args() == ['--settings={"env": {"A": "b"}}']
+
+
+@pytest.mark.parametrize("text, named", [
+    ("--settings 'my own.json'", "my own.json"), ("--settings='my own.json'", "my own.json"),
+    ("--settings './my own.json'", "./my own.json"), ("--settings '~/other.json'", "other.json"), ("--settings", '""')])
+def test_a_settings_file_cannot_be_one_of_the_repository_by_accident(settings_file, monkeypatch, capsys, text, named):
+    """Who pays is asked in the home folder, and the jobs start in the repository. So with a relative path, a file that
+    somebody has put there would choose who pays, and which server gets the code."""
+    monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", text)
+    assert laststand.main([]) == 2
+    err = capsys.readouterr().err
+    assert named in err and err.startswith(
+        "error: LASTSTAND_CLAUDE_ARGS: --settings takes the whole path of a file, and ")
 
 
 def test_the_cli_is_the_one_on_the_path(fake_claude, monkeypatch, tmp_path):
