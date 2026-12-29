@@ -142,8 +142,8 @@ Six jobs, one for each file, took 47 seconds and three cents. mypy has nothing l
 there is no `Any`, cast or comment to silence it.
 
 **What it got wrong.** Jobs that run at the same time do not see each other's work. So two files now declare the same
-`Booking` type, and some hints say `List` where others say `list`. And one job rewrote eight lines of code, where the
-others only added hints. They still do the same: we compared both versions.
+`Booking` type, and some hints say `List` where others say `list`. Three of the six jobs changed some code as well,
+such as a bare `except` that is now a check for `None`. It still does the same: we tried both versions.
 
 [Your own kinds of jobs](jobs.md) has more examples to copy. What a tool can fix by itself, let it fix first:
 `ruff check --fix` costs no tokens.
