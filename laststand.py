@@ -2286,9 +2286,13 @@ def same_folder(one: Path, other: Path) -> bool:
 def as_reached(name: str) -> Path:
     """The path to a folder, with the links that somebody has typed or gone through. The system does not remember those.
     But a link in ~/work belongs to what is in ~/work, wherever it leads."""
-    here = Path(os.environ.get("PWD", ""))  # the shell knows. Or nobody has told it that this is another folder now
-    path = (here if here.is_absolute() and same_folder(here, Path.cwd()) else Path.cwd()) / name
-    back = len(path.parts) - [*reversed(path.parts), ".."].index("..")  # with that, a link is left where it leads to
+    path = Path(name)
+    if not path.is_absolute():
+        here = Path(os.environ.get("PWD", ""))  # the shell knows. Or nobody has told it that this is another one now
+        path = (here if here.is_absolute() and same_folder(here, Path.cwd()) else Path.cwd()) / path
+    if ".." not in path.parts:
+        return path
+    back = len(path.parts) - path.parts[::-1].index("..")  # up to there, a link is left where it leads to
     return Path(*path.parts[:back]).resolve().joinpath(*path.parts[back:])
 
 
@@ -3770,7 +3774,7 @@ NOBODY = "nobody, this is a mock run"  # who has paid for it
 AFTER_RUN = 300  # so many seconds the command may take that starts when a run is over
 
 
-def call_afterwards(command: str, root: Path, r: dict, budget: Budget) -> str:
+def call_afterwards(command: str, root: Path | None, r: dict, budget: Budget) -> str:
     """Start the command that the user wants when a run is over. Returns what to say about it, if there is anything."""
     runs = r.get("repositories", [r])  # one, or those of a call that is about several: then there is a line for each
     reports, brought = [Path(run["report"]) for run in runs], in_all(runs) if runs != [r] else counts(r["jobs"])
@@ -4985,11 +4989,15 @@ def main(argv=None) -> int:
 
     typed["paths"] = paths = {}  # folder -> the paths that somebody has typed for it
     for name in [names] if isinstance(names, str) else [*names, *more]:
-        root = Path(name).resolve()
+        try:
+            root, path = Path(name).resolve(), as_reached(name)
+        except FileNotFoundError:
+            say("error: the folder that you are in is no longer there", sys.stderr)
+            return 2
         if not root.is_dir():
             say(f"error: {root} is not a directory", sys.stderr)
             return 2
-        paths.setdefault(root, []).append(as_reached(name))
+        paths.setdefault(root, []).append(path)
     # With --json, stdout is for the document alone, and all that is for people goes where the errors go. So somebody
     # can still read the plan and answer the question, while a program reads the result.
     code, found, only = 0, {}, typed.pop("json", False)
@@ -5751,8 +5759,8 @@ class Several:
             spent=round(budget.spent, 4), stop=stop or "all have had their turn", exit=code)
 
     def afterwards(self) -> None:
-        """Start what the user wants, once for all of them."""
-        after(self.args.after_run, Path.cwd(), self.record, self.budget)
+        """Start what the user wants, once for all of them, and where they are."""
+        after(self.args.after_run, None, self.record, self.budget)
 
 
 def headed(name: str):
@@ -5766,7 +5774,7 @@ def headed(name: str):
     return tell
 
 
-def after(command: str, folder: Path, record: dict, budget: Budget) -> None:
+def after(command: str, folder: Path | None, record: dict, budget: Budget) -> None:
     """Start what the user wants after a run. Whoever has interrupted it knows that it is over."""
     if record and command and not HURRY:
         problem = ("has not started: a run that it starts does not start it again"  # or there would be no end

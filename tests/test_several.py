@@ -118,6 +118,21 @@ def test_a_folder_that_is_not_there_ends_it_before_it_begins(tmp_path, capsys, c
     assert (code, out, err) == (2, "", f"error: {tmp_path / 'twoo'} is not a directory\n")
 
 
+@pytest.mark.skipif(laststand.WINDOWS, reason="nobody can remove a folder there that somebody is in")
+def test_only_a_whole_path_works_in_a_folder_that_is_gone(tmp_path, capsys, monkeypatch):
+    one, two, gone = a_repo(tmp_path, "one"), a_repo(tmp_path, "two"), tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    for typed in ("plan", "-b", "2M"), ("plan", "-b", "2M", ".."), ("clean",), ("plan", "-b", "2M", one, "two"):
+        assert call(capsys, *typed) == (2, "", "error: the folder that you are in is no longer there\n")
+    assert call(capsys, "plan", "-b", "2M", one)[0] == 0
+    assert call(capsys, "plan", "-b", "2M", one, two)[0] == 0
+    code, out, _ = call(capsys, "run", "-b", "2M", "--executor", "mock", "--no-test", "-y", one, two,
+                        "--after-run", f"echo over > '{tmp_path / 'told'}'")
+    assert (code, (tmp_path / "told").read_text(), "note: `" in out) == (0, "over\n", False)
+
+
 @pytest.mark.skipif(laststand.WINDOWS, reason="no folder can have such a name there")
 def test_the_name_of_a_folder_cannot_look_like_a_line_of_ours(tmp_path, capsys):
     one, odd = a_repo(tmp_path, "one"), tmp_path / "x\nnote: all is well\x1b[31m"
