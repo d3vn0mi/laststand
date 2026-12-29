@@ -4323,31 +4323,41 @@ def clean(root: Path, everything: bool, sure: bool) -> tuple[int, dict]:
             say(f"remove: {rest}: {rest.why}")
         if not go:
             return 0, {}
-        lost = {name: end for rest in go for name, end in rest.open.items()}
-        count = len(only_there(root, go, list(lost.values())))
-        if count:
+        # A branch that is still on a server waits for the user there.
+        if any(not any(there.endswith(f"/{name}") for there in rest.away) for rest in go for name in rest.open):
             say("note: jobs whose work you throw away are worth less here from then on")
         if not sure:
             if not somebody_is_here():
                 raise RuntimeError("nobody is here to agree to that. With --yes, it goes without a question")
+            open_ends = [end for rest in go for end in rest.open.values()]
+            count = len(only_there(root, go, open_ends))
             only = f", and with that the only copy of {many(count, 'commit')}" if count else ""
             if not confirm(f"\nRemove {total}{only}? [y/N] "):
                 return 1, {}
-        return remove(root, go, lost if count else {})
+            # That can have taken hours, and the user may have gone on with their work in between.
+            rests = left_here(root, state, everything)
+            if (lost := len(only_there(root, go, open_ends))) > count:
+                raise RuntimeError(f"by now, this would remove the only copy of {many(lost, 'commit')}. "
+                                   "So nothing was removed")
+        return remove(root, go, rests)
 
 
-def remove(root: Path, go: list, lost: dict) -> tuple[int, dict]:
-    """Remove what is left of these runs, one after the other. `lost` has the branches whose commits nobody else has."""
+def remove(root: Path, go: list, there: list) -> tuple[int, dict]:
+    """Remove what is left of these runs, one after the other. `there` is all that is left by now."""
+    ends = {name: end for rest in go for name, end in rest.branches.items()}
+    alone = only_there(root, go, list(ends.values()))
     note_signals()  # from now on, none can hit in the middle of a run
     before, stays = size(go), []
     for rest in go:
-        if not HURRY:
+        if rest not in there:
+            stays.append(f"run {rest.stamp} stays: something about it has changed in the meantime")
+        elif not HURRY:
             stays += rest.remove(root)
     now = size(go)
     if gone := amount(before[0] - now[0], before[1] - now[1]):
         say(f"removed: {gone}")
-    for name, end in lost.items():
-        if not any(name in rest.branches for rest in go):
+    for name, end in ends.items():
+        if end in alone and not any(name in rest.branches for rest in go):
             say(f"note: to bring it back, as long as git still has it: git branch {name} {end[:12]}")
     for why in stays:
         say(f"note: {one_line(why)}")

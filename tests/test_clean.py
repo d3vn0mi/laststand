@@ -174,9 +174,12 @@ def test_what_was_taken_over_can_go(shop, calib, monkeypatch, capsys, how):
     knew, record = learned(shop), records(shop)
     code, out, err = clean(capsys, shop, "-y")
     assert (code, err, left(shop)) == (0, "", ([], []))
-    assert out == ["clean: 1 branch and 4 files can go",
-                   f"remove: {r['branch']} and 4 files: all of its work is in other branches",
-                   "removed: 1 branch and 4 files"]
+    back = f"note: to bring it back, as long as git still has it: git branch {r['branch']} {r['tip'][:12]}"
+    assert [line for line in out if not line.startswith("note: to bring")] == [
+        "clean: 1 branch and 4 files can go",
+        f"remove: {r['branch']} and 4 files: all of its work is in other branches", "removed: 1 branch and 4 files"]
+    assert (back in out) == (how in ("squash", "cherry-pick", "rebase"))  # others have its files, not its commits
+    assert any("git branch" in line for line in out) == (how not in ("fast-forward", "merge", "on a server"))
     assert learned(shop) == knew and records(shop) == record  # the next run buys nothing twice
     sh(shop, "reflog", "expire", "--expire=now", "--all")
     sh(shop, "gc", "-q", "--prune=now")  # nor does it once git has forgotten the branch
@@ -443,6 +446,33 @@ def test_a_branch_that_the_user_has_gone_on_with_is_theirs(shop, calib, monkeypa
     assert clean(capsys, shop, "-y", *options)[0] == 0 and left(shop) == ([], [])
 
 
+def test_one_branch_of_a_run_that_is_the_users_keeps_the_others(shop, calib, monkeypatch, capsys, clock):
+    clock.step = 0
+    first, second = better_readme(shop, calib, monkeypatch), do(shop, calib, monkeypatch, "bughunt")
+    sh(shop, "switch", "-q", first["branch"])
+    write(shop, "idea.py", "x = 1\n")
+    commit(shop, "an idea")
+    sh(shop, "switch", "-q", "main")
+    before = left(shop)
+    code, out, _ = clean(capsys, shop, "-y", "--all")
+    assert (code, left(shop)) == (0, before) and out[1:] == [
+        f"keep: {first['branch']} and {second['branch']} and 6 files: 5 commits are in no other branch, "
+        "and the last one is not from a run here"]
+
+
+def test_a_record_can_be_none(shop, calib, monkeypatch, capsys):
+    """The disk was full, or it is from another program."""
+    r = do(shop, calib, monkeypatch, "bughunt")
+    [record] = laststand.state_dir(shop).glob("run-*.json")
+    before = left(shop)
+    for text in "", "[1]", '{"jobs": [1]}':
+        record.write_text(text)
+        code, out, _ = clean(capsys, shop, "-y", "--all")
+        assert (code, left(shop)) == (0, before) and "is not from a run here" in out[1]
+    sh(shop, "merge", "-q", r["branch"])
+    assert clean(capsys, shop, "-y")[0] == 0 and left(shop) == ([], [])
+
+
 @pytest.mark.parametrize("where", ["here", "in another folder"])
 def test_a_branch_that_is_checked_out_stays(shop, calib, monkeypatch, capsys, tmp_path, where):
     r = do(shop, calib, monkeypatch, "bughunt")
@@ -520,7 +550,9 @@ def test_what_is_somewhere_else_as_well_is_not_the_only_copy(shop, calib, monkey
     sh(shop, "update-ref", where.format(r["branch"]), r["branch"])
     asked[:] = ["y"]
     code, out, _ = clean(capsys, shop, "--all")
-    assert asked == ["\nRemove 1 branch and 4 files? [y/N] "] and not [line for line in out if "note" in line]
+    assert asked == ["\nRemove 1 branch and 4 files? [y/N] "] and not any("bring it back" in line for line in out)
+    worse = "note: jobs whose work you throw away are worth less here from then on"
+    assert (worse in out) == (False in [good for *_, good in learned(shop)[0]]) == ("tags" in where)
 
 
 def test_runs_that_began_in_the_same_second_go_together_or_not_at_all(shop, calib, monkeypatch, capsys, clock):
@@ -558,36 +590,77 @@ def test_a_run_that_had_to_leave_its_first_branch(shop, calib, monkeypatch, caps
     assert out[1:] == [f"keep: {second} and {first} and 4 files: 3 commits are in no other branch",
                        "note: --all would remove this as well"]
     take(shop, second, "squash")
-    assert clean(capsys, shop, "-y")[1][-1] == "removed: 2 branches and 4 files" and left(shop) == ([], [])
+    assert "removed: 2 branches and 4 files" in clean(capsys, shop, "-y")[1] and left(shop) == ([], [])
 
 
 # ------------------------------------------------------------ what can go wrong
 
-def test_a_branch_that_has_moved_since_the_question_stays(shop, calib, monkeypatch, capsys, asked):
+@pytest.fixture
+def then(monkeypatch):
+    """Something happens in the last moment, after all has been looked at again."""
+    return lambda what: monkeypatch.setattr(laststand, "note_signals", what)
+
+
+def test_a_branch_that_has_moved_since_then_stays(shop, calib, monkeypatch, capsys, then):
     old, new = do(shop, calib, monkeypatch, "bughunt"), better_readme(shop, calib, monkeypatch)
     before = left(shop)
-
-    def meanwhile():
-        sh(shop, "update-ref", f"refs/heads/{old['branch']}", new["tip"])
-        return "y"
-    asked[:] = [meanwhile]
-    code, out, err = clean(capsys, shop, "--all")
+    then(lambda: sh(shop, "update-ref", f"refs/heads/{old['branch']}", new["tip"]))
+    code, out, err = clean(capsys, shop, "-y", "--all")
     branches, files = left(shop)
     assert code == 2 and err == "error: not all of it could be removed\n"
     assert branches == [old["branch"]] and files == [name for name in before[1] if old["stamp"] in name]
     assert f"note: run {old['stamp']} stays: {old['branch']} has changed in the meantime" in out
 
 
-def test_a_branch_that_git_does_not_give_away_stays(shop, calib, monkeypatch, capsys, asked, tmp_path):
-    """The user has begun to look at it while the question was waiting."""
+@pytest.mark.parametrize("what", ["the merge is undone", "the other branch is gone", "the server has lost it",
+                                  "the branch is back", "a job is done"])
+def test_what_has_changed_since_the_question_stays(shop, calib, monkeypatch, capsys, asked, what):
+    """It can wait for hours, and the user goes on with their work. What was right then can be wrong now."""
     r = do(shop, calib, monkeypatch, "bughunt")
+    other = better_readme(shop, calib, monkeypatch)
+    take(shop, other["branch"], "merge")
+    steps = {"the merge is undone": [["merge", "-q", "--no-edit", r["branch"]], ["reset", "-q", "--hard", "HEAD~1"]],
+             "the other branch is gone": [["branch", "mine", r["branch"]], ["branch", "-D", "mine"]],
+             "the server has lost it": [["update-ref", "refs/remotes/origin/main", r["branch"]],
+                                        ["update-ref", "-d", "refs/remotes/origin/main"]],
+             "the branch is back": [["branch", "-D", r["branch"]], ["branch", r["branch"], r["tip"]]],
+             "a job is done": [["merge", "-q", "--no-edit", r["branch"]], ["status"]]}[what]
+    sh(shop, *steps[0])
     before = left(shop)
 
     def meanwhile():
-        sh(shop, "worktree", "add", "-q", tmp_path / "other", r["branch"])
+        sh(shop, *steps[1])
+        if what == "a job is done":  # by a run that has another folder for its files, or by hand
+            write(laststand.state_dir(shop) / "out", f"{r['stamp']}-todo-1234567.txt")
+        return "y"
+    asked[:] = [meanwhile]
+    code, out, err = clean(capsys, shop)
+    assert (code, err) == (2, "error: not all of it could be removed\n")
+    assert out[-2:] == ["removed: 1 branch and 2 files",  # of the other run, which is still the same
+                        f"note: run {r['stamp']} stays: something about it has changed in the meantime"]
+    assert left(shop)[0] == [r["branch"]] and {name for name in before[1] if r["stamp"] in name} <= set(left(shop)[1])
+
+
+def test_nobody_loses_more_than_they_have_agreed_to(shop, calib, monkeypatch, capsys, asked):
+    r = do(shop, calib, monkeypatch, "bughunt")
+    sh(shop, "tag", "kept", r["branch"])
+    before = left(shop)
+
+    def meanwhile():
+        sh(shop, "tag", "-d", "kept")
         return "y"
     asked[:] = [meanwhile]
     code, out, err = clean(capsys, shop, "--all")
+    assert asked == ["\nRemove 1 branch and 4 files? [y/N] "] and (code, left(shop)) == (2, before)
+    assert err == "error: by now, this would remove the only copy of 3 commits. So nothing was removed\n"
+
+
+def test_a_branch_that_git_does_not_give_away_stays(shop, calib, monkeypatch, capsys, then, tmp_path):
+    """The user has just begun to look at it."""
+    r = do(shop, calib, monkeypatch, "bughunt")
+    before = left(shop)
+    then(lambda: sh(shop, "worktree", "add", "-q", tmp_path / "other", r["branch"]))
+    code, out, err = clean(capsys, shop, "-y", "--all")
     assert code == 2 and left(shop) == before and "could be removed" in err
     assert out[-1].startswith(f"note: run {r['stamp']} stays: ") and "other" in out[-1]
     assert not [line for line in out if line.startswith("removed")]
@@ -611,15 +684,11 @@ def test_a_file_that_is_in_use_does_not_keep_the_others(shop, calib, monkeypatch
     monkeypatch.undo()
 
 
-def test_what_somebody_else_has_deleted_meanwhile_is_gone(shop, calib, monkeypatch, capsys, asked):
+def test_what_somebody_else_has_deleted_is_gone(shop, calib, monkeypatch, capsys, then):
     r = do(shop, calib, monkeypatch, "bughunt")
     take(shop, r["branch"], "merge")
-
-    def meanwhile():
-        (laststand.state_dir(shop) / f"report-{r['stamp']}.md").unlink()
-        return "y"
-    asked[:] = [meanwhile]
-    assert clean(capsys, shop)[0] == 0 and left(shop) == ([], [])
+    then((laststand.state_dir(shop) / f"report-{r['stamp']}.md").unlink)
+    assert clean(capsys, shop, "-y")[0] == 0 and left(shop) == ([], [])
 
 
 def test_while_a_run_is_going_on_nothing_goes(shop, calib, monkeypatch, capsys, asked):
@@ -889,7 +958,7 @@ def test_the_example_on_the_page_is_a_real_one(shop, monkeypatch, capsys, asked)
 def test_as_a_program(shop, calib, monkeypatch):
     """Whoever starts it with cron, for example, has to say --yes."""
     r = do(shop, calib, monkeypatch, "bughunt")
-    take(shop, r["branch"], "squash")
+    take(shop, r["branch"], "merge")
     before = left(shop)
 
     def start(*options):
