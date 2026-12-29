@@ -1,5 +1,6 @@
 """What `laststand clean` lists, what it removes, and above all what it leaves alone."""
 import itertools
+import json
 import re
 import signal
 import subprocess
@@ -15,6 +16,7 @@ from conftest import records, sh, write
 from laststand import Past, Result, Task, Trial, scan
 from test_memory import commit, do, offered, run
 from test_parallel import Team
+from test_repository import ROOT
 
 shop = test_memory.shop
 
@@ -661,6 +663,35 @@ def test_each_line_makes_sense_by_itself(shop, calib, monkeypatch, capsys, clock
             assert line.count("laststand/2") + line.count(" run 2") == line.startswith(("keep", "remove:")) or \
                 "git branch" in line
     assert left(shop) == ([], []) and records(shop)[0]["branch"] == waits["branch"]
+
+
+def test_the_example_on_the_page_is_a_real_one(shop, monkeypatch, capsys, asked):
+    """Only the runs are made up."""
+    now = time.mktime((2026, 12, 29, 12, 0, 0, 0, 0, -1))
+    monkeypatch.setattr(time, "time", lambda: now)
+    state = laststand.state_dir(shop)
+
+    def a_run(stamp, commits, answers, patches=0):
+        branch, jobs = f"laststand/{stamp}", []
+        sh(shop, "switch", "-q", "-c", branch)
+        for n in range(commits):
+            write(shop, f"src/{stamp}-{n}.py", f"x = {n}\n")
+            commit(shop)
+            jobs.append({"commit": sh(shop, "rev-parse", "HEAD")})
+        sh(shop, "switch", "-q", "main")
+        write(state, f"run-{stamp}.json", json.dumps({"jobs": jobs}))
+        write(state, f"report-{stamp}.md")
+        for n in range(answers + patches):
+            write(state, f"out/{stamp}-todo-{n}.{'txt' if n < answers else 'patch'}")
+        return branch
+    take(shop, a_run("20261214-230512", 3, 10, 1), "squash")
+    sh(shop, "branch", "-D", a_run("20261217-101205", 2, 6))
+    take(shop, a_run("20261227-220104", 2, 5), "fast-forward")
+    a_run("20261228-231502", 5, 11, 2)
+    asked[:] = ["n"]
+    _, out, _ = clean(capsys, shop)
+    page = (ROOT / "docs" / "how-it-works.md").read_text(encoding="utf-8")
+    assert "\n".join([*out, *asked]).rstrip() + "\n" == page.split("$ laststand clean\n")[1].split("```")[0]
 
 
 def test_as_a_program(shop, calib, monkeypatch):
