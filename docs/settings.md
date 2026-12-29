@@ -63,6 +63,9 @@ They go by the names of the options, without the dashes in front.
 | `code` | a list of file types that count as source, besides those that do anyway | yes | none |
 | `after-run` | a command that starts [when a run is over](scripts.md#when-a-run-is-over), or `false` for none | no | none |
 
+Dart files already count as source. You can leave `.dart` out of `code`, even if your tests live
+next to the source as `price_test.dart` and `price.dart`.
+
 laststand never breaks files of a type that `code` has added, so work on them is
 [only ever *unverified*](how-it-works.md#tested). Perl and the scripts of other shells are the exception.
 
