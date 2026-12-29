@@ -15,7 +15,8 @@ import pytest
 import test_several
 from laststand import Result
 
-from conftest import NORMAL, PLAN_LOGIN, REAL_CLAUDE_CLI, REAL_RUN_CLAUDE, answer_auth, ctrl_c, records, sh, write
+from conftest import (NORMAL, PLAN_LOGIN, REAL_CLAUDE_CLI, REAL_RUN_CLAUDE, answer_auth, ctrl_c, gone, records, sh,
+                      until, write)
 from test_several import a_repo, call, planned, ran, sized
 from test_settings import ours, theirs
 
@@ -567,7 +568,8 @@ with open(os.environ["STARTED"], "a", encoding="utf-8") as fh:
     fh.write(json.dumps([what, folder if folder == others else f"{folder}, others in {others}"]) + "\\n")
 who = {"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "team" if folder else "max",
        "configDirectory": folder or "/home/somebody/.claude"}
-who.update(json.loads(os.environ.get("WHO", "{}")))
+other = json.loads(os.environ.get("WHO", "{}"))
+who = who | other if isinstance(other, dict) else other
 version = os.environ.get("VERSION", "2.1.358") + " (Claude Code)"
 answers = {"--version": version, "auth": json.dumps(who), "/usage": "{}"}
 print(answers.get(what) or json.dumps({
@@ -633,6 +635,10 @@ def test_nobody_is_asked_about_a_folder_that_is_not_there(tmp_path, capsys, star
     assert (code, out, err) == (2, "", f"error: {said}\n") and started() == [] and not folder.exists()
     code, out, _ = call(capsys, "plan", shop, "-b", "2M")
     assert code == 0 and said in out  # a plan is possible all the same
+    ours(table("work", shop, folder=tmp_path / "claude work"))
+    quote = '"' if laststand.WINDOWS else "'"
+    said = f" with CLAUDE_CONFIG_DIR={quote}{tmp_path / 'claude work'}{quote}\n"
+    assert call(capsys, "run", shop, "-b", "2M", "--yes")[2].endswith(said)  # so that it can be copied
 
 
 @pytest.mark.parametrize("who, said", [
@@ -645,6 +651,8 @@ def test_nobody_is_asked_about_a_folder_that_is_not_there(tmp_path, capsys, star
     ({"authMethod": "oauth_token"}, "a token from an Anthropic profile or from settings would pay"),
     ({"authMethod": "new"}, "something that `claude` calls new would pay"),
     ({"configDirectory": "/somewhere/else"}, "`claude` uses /somewhere/else here, and not the folder of [login.work]"),
+    ({"configDirectory": "/some\nerror: where"}, "`claude` uses /some error: where here, and not the folder of "),
+    (["loggedIn"], "`claude auth status` gave no usable answer about [login.work], so nobody knows who would pay"),
     ({"configDirectory": None}, "`claude` does not say which folder it uses, and it has to be that of [login.work]"),
     ({"configDirectory": ""}, "`claude` does not say which folder it uses, and it has to be that of [login.work]"),
     ({"configDirectory": ["x"]}, "`claude` does not say which folder it uses, and it has to be that of [login.work]"),
@@ -1158,6 +1166,48 @@ def test_nobody_has_to_wait_for_an_answer(capsys, monkeypatch, code):
         never.set()
         for thread in waiting:
             thread.join(10)
+
+
+@pytest.mark.skipif(laststand.WINDOWS, reason="a signal cannot be sent to oneself there")
+def test_ctrl_c_also_ends_what_is_asked_about_the_other_logins(capsys, monkeypatch, tmp_path):
+    """They are asked with a `claude` of their own, and it can take that one long to give up."""
+    program, pids = tmp_path / "claude.py", tmp_path / "pids"
+    program.write_text(f"import os, time\nwith open({str(pids)!r}, 'a') as fh:\n    fh.write(f'{{os.getpid()}}\\n')\n"
+                       "time.sleep(60)\n")
+    monkeypatch.setattr(laststand, "claude_command", lambda: [sys.executable, str(program)])
+    monkeypatch.setattr(laststand, "claude_cli", REAL_CLAUDE_CLI)
+    for name in "one", "two":
+        (tmp_path / name).mkdir()
+    ours(table("work", folder=tmp_path / "one") + table("me", folder=tmp_path / "two"))
+
+    def started():
+        return pids.read_text().split() if pids.exists() else []
+
+    def press():
+        until(lambda: len(started()) == 3)
+        signal.raise_signal(signal.SIGINT)
+    began, key = time.monotonic(), threading.Thread(target=press)
+    key.start()
+    code, _, _ = call(capsys)
+    key.join()
+    assert code == 130 and len(started()) == 3 and all(until(lambda pid=int(pid): gone(pid)) for pid in started())
+    assert time.monotonic() - began < 25  # after 30 seconds, nobody waits for an answer any more
+
+
+def test_a_wrong_name_is_pointed_out_before_a_model_sees_anything(four, capsys, states, paid):
+    """--smart starts a session before anybody can read the plan."""
+    ours(table("work", four[0].with_name("fuor")) + table("me", "~/x", folder=four[0]))
+    seen = []
+
+    def work(name, live):
+        seen.append(capsys.readouterr().out)
+    paid.work = work
+    note = f"note: [login.work] names what is not there: {four[0].with_name('fuor')}\n"
+    for roots in four[:1], four[:2]:
+        out = call(capsys, "run", *roots, "-b", "2M", "--smart", "--yes", "--again")[1]
+        assert seen[0].count(note) == 1 and ("".join(seen) + out).count(note) == 2  # and with the plan
+        seen.clear()
+    assert call(capsys, "plan", *four, "-b", "2M", "--no-smart")[1].count(note) == 1
 
 
 def test_a_folder_that_is_not_there_is_named(four, capsys, states, paid):

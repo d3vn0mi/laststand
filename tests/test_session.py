@@ -157,7 +157,8 @@ def settings_file(tmp_path, monkeypatch):
     return tmp_path / "my own.json"
 
 
-@pytest.mark.parametrize("text", ["--settings '{}'", "--settings='{}'", "--settings '~/my own.json'"])
+@pytest.mark.parametrize("text", [
+    "--settings '{}'", "--settings='{}'", "--settings ' {}'", "--settings '~/my own.json'"])
 def test_a_settings_file_for_the_jobs_has_the_same_path_everywhere(settings_file, monkeypatch, text):
     monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", "--effort low " + text.format(settings_file) + " --add-dir x")
     *before, settings, option, value = laststand.extra_args()
@@ -166,8 +167,9 @@ def test_a_settings_file_for_the_jobs_has_the_same_path_everywhere(settings_file
 
 
 def test_the_settings_for_the_jobs_need_no_file(monkeypatch):
-    monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", """--settings '{"env": {"A": "b"}}'""")
-    assert laststand.extra_args() == ['--settings={"env": {"A": "b"}}']
+    for blank in "", " ", "\n":
+        monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", f"""--settings '{blank}{{"env": {{"A": "b"}}}}'""")
+        assert laststand.extra_args() == ['--settings={"env": {"A": "b"}}']
 
 
 @pytest.mark.parametrize("text, named", [

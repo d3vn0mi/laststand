@@ -1994,6 +1994,9 @@ def claude_command() -> list:
     return [exe]
 
 
+ASKED: set = set()  # what claude_cli() is waiting for
+
+
 def claude_cli(args: list, login: Login, timeout: float = 30) -> subprocess.CompletedProcess:
     """Ask the CLI something that costs nothing. Not from inside the repository, whose settings it would read. If the
     time is up, the error has what it has said by then."""
@@ -2003,12 +2006,14 @@ def claude_cli(args: list, login: Login, timeout: float = 30) -> subprocess.Comp
             return out.read().decode("utf-8", errors="replace")
         p = subprocess.Popen([*claude_command(), *args], cwd=Path.home(), env=login.environment(),
                              stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL, **OWN_GROUP)
+        ASKED.add(p)
         try:
             p.wait(timeout)
         except subprocess.TimeoutExpired as e:
             e.output = said()
             raise
         finally:  # also after a Ctrl-C, which it does not get
+            ASKED.discard(p)
             if p.poll() is None:
                 signal_all(p, "SIGKILL")
                 with contextlib.suppress(subprocess.TimeoutExpired):
@@ -2079,7 +2084,7 @@ def preflight(login: Login) -> tuple[str, str]:
         if not (used and isinstance(used, str)):
             return "", f"`claude` does not say which folder it uses, and it has to be that of {table}"
         if not same_folder(Path(used), login.folder):  # a script of that name can do that
-            return "", f"`claude` uses {used} here, and not the folder of {table}"
+            return "", f"`claude` uses {one_line(used)} here, and not the folder of {table}"
         if not auth.get("loggedIn"):
             return "", nobody
     if not auth.get("loggedIn"):
@@ -2401,10 +2406,18 @@ def ask(logins: list) -> None:
     others = [threading.Thread(target=login.about, daemon=True) for login in logins[1:]]
     for thread in others:
         thread.start()
-    logins[0].about()
-    for thread in others:
-        while thread.is_alive():
-            thread.join(1)
+    try:
+        logins[0].about()
+        for thread in others:
+            while thread.is_alive():
+                thread.join(1)
+    except KeyboardInterrupt:  # those threads end with the program, but not what they wait for
+        end = time.monotonic() + 2
+        while any(thread.is_alive() for thread in others) and time.monotonic() < end:
+            for p in list(ASKED):
+                signal_all(p, "SIGKILL")
+            others[-1].join(0.05)
+        raise
 
 
 def status() -> dict:
@@ -2449,7 +2462,7 @@ def extra_args() -> list:
     for word in words:
         option, _, value = word.partition("=")
         if option == "--settings":
-            value = value or next(words, "")
+            value = (value or next(words, "")).lstrip()
             if not value.startswith("{"):  # or it is the settings themselves
                 value = os.path.expanduser(value)
                 if not (Path(value).is_absolute() and os.path.isfile(value)):
@@ -5195,6 +5208,12 @@ class Plan:
             self.notes.append(f"without {', '.join(m for m in args.models if m not in self.models)}: that limit is "
                               "reached")
 
+    def before_smart(self) -> None:
+        """Say what cannot wait for the notes: --smart starts a session before anybody has seen the plan."""
+        for login in self.args.logins if self.args.smart and not self.mock else ():
+            if login.gone:
+                say(f"note: {login.gone}")
+
     def until_when(self, logins: list) -> None:
         """A RuntimeError if a run would spend all it can, and nobody has said for how long. These logins would pay."""
         if self.endless and self.args.cmd == "run":
@@ -5535,6 +5554,7 @@ class Several:
                 say(login.about())
         self.some_are_left()
         self.plans[0].until_when(list(dict.fromkeys(plan.login for plan in self.plans)))
+        self.plans[0].before_smart()
         usable = tuple(m for m in self.args.models if any(m in plan.models for plan in self.plans))
         for plan in self.plans:  # a token has to count the same in all of them, also if a login has no Opus left
             plan.args.budget.others = usable
@@ -5766,6 +5786,7 @@ def command(plan: Plan) -> tuple[int, dict]:
         say(plan.login.about())
         raise
     plan.until_when([plan.login])
+    plan.before_smart()
     plan.fill()
     plan.show()
     if cmd == "plan":
