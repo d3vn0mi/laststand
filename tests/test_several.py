@@ -741,6 +741,14 @@ def test_once_the_budget_is_used_up_nothing_else_begins(tmp_path, capsys, monkey
     assert out.endswith("\nspent: 60.0k tokens of 50.0k tokens (120%)\n")
 
 
+def test_as_long_as_there_is_something_left_the_next_one_has_its_turn(tmp_path, capsys, monkeypatch, turns):
+    roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))]
+    monkeypatch.setattr(laststand, "run_mock", lambda task, opt, cap: Result(True, 46_000, 0.23, "t"))
+    out = call(capsys, "run", *roots, "-b", "50k", "--yes", "--executor", "mock", "--models", "opus", "-j", "1")[1]
+    assert [turn.name for turn in turns] == ["one", "two"]
+    assert f"\nrepository 2 of 2: {roots[1]}, with up to 1.5k tokens" in out and "has not come" not in out
+
+
 def test_money_that_is_left_over_only_buys_what_the_plan_has_shown(tmp_path, capsys, monkeypatch):
     roots = [sized(tmp_path, "one", 3), sized(tmp_path, "two", 9)]
     monkeypatch.setattr(laststand, "run_mock", lambda task, opt, cap: Result(True, opt.tokens // 10, opt.usd / 10, "t"))
