@@ -3514,7 +3514,7 @@ UNFINISHED = "still running"  # why a run is over, in the record that a killed o
 AFTER_RUN = 300  # so many seconds the command may take that starts when a run is over
 
 
-def call_afterwards(command: str, root: Path, r: dict, budget: Budget) -> str:
+def call_afterwards(command: str, root: Path | None, r: dict, budget: Budget) -> str:
     """Start the command that the user wants when a run is over. Returns what to say about it, if there is anything."""
     runs = r.get("repositories", [r])  # one, or those of a call that is about several: then there is a line for each
     reports, brought = [Path(run["report"]) for run in runs], in_all(runs) if runs != [r] else counts(r["jobs"])
@@ -4652,7 +4652,11 @@ def main(argv=None) -> int:
     # The CLI can be a script that starts `node`. Windows would look for that in the repository first.
     os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
 
-    roots = [Path(name).resolve() for name in ([names] if isinstance(names, str) else [*names, *more])]
+    try:
+        roots = [Path(name).resolve() for name in ([names] if isinstance(names, str) else [*names, *more])]
+    except FileNotFoundError:
+        say("error: the folder that you are in is no longer there", sys.stderr)
+        return 2
     for root in roots:
         if not root.is_dir():
             say(f"error: {root} is not a directory", sys.stderr)
@@ -5351,8 +5355,8 @@ class Several:
             stop=stop or "all have had their turn", exit=code)
 
     def afterwards(self) -> None:
-        """Start what the user wants, once for all of them."""
-        after(self.args.after_run, Path.cwd(), self.record, self.budget)
+        """Start what the user wants, once for all of them, and where they are."""
+        after(self.args.after_run, None, self.record, self.budget)
 
 
 def headed(name: str):
@@ -5366,7 +5370,7 @@ def headed(name: str):
     return tell
 
 
-def after(command: str, folder: Path, record: dict, budget: Budget) -> None:
+def after(command: str, folder: Path | None, record: dict, budget: Budget) -> None:
     """Start what the user wants after a run. Whoever has interrupted it knows that it is over."""
     if record and command and not HURRY:
         problem = ("has not started: a run that it starts does not start it again"  # or there would be no end
