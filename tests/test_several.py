@@ -639,26 +639,31 @@ def test_whoever_interrupts_the_tests_ends_all_of_it(tested, capsys, monkeypatch
 @pytest.mark.parametrize("mistake", [OSError("no space left"), KeyError("ours")])
 def test_what_goes_wrong_in_one_run_does_not_leave_the_others_open(tmp_path, capsys, monkeypatch, turns, mistake):
     """The disk can be full there, or a file cannot be read. A mistake of ours ends all: its traceback helps to find
-    it."""
+    it. But somebody may be waiting for a sign, far from the terminal."""
     roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2), ("three", 3))]
-    closed, close, choose = [], laststand.Run.close, laststand.Run.choose
+    closed, close, choose, told = [], laststand.Run.close, laststand.Run.choose, []
 
     def chosen(self):
-        if self.root.name == "two":
+        if self.root.name == "two" and self.log:  # its first job is at work
             raise mistake
         return choose(self)
     monkeypatch.setattr(laststand.Run, "choose", chosen)
     monkeypatch.setattr(laststand.Run, "close", lambda self: closed.append(self.root.name) or close(self))
-    options = "-b", "2M", "--yes", "--executor", "mock"
+    monkeypatch.setattr(laststand, "call_afterwards", lambda command, folder, record, budget: told.append(record))
+    options = "-b", "2M", "--yes", "--executor", "mock", "--after-run", "a sign"
     if isinstance(mistake, OSError):
         code, out, _ = call(capsys, "run", *roots, *options)
-        assert code == 1 and f"\nrepository 2 of 3: {roots[1]}: crashed: OSError: no space left\n" in out
+        assert code == 1 and "crashed: OSError: no space left\n" in out.split(f"\nrepository 2 of 3: {roots[1]}: ")[1]
         assert [turn.name for turn in turns] == ["one", "two", "three"]
     else:
         with pytest.raises(KeyError, match="ours"):
             call(capsys, "run", *roots, *options)
+        out = capsys.readouterr().out
+        assert f"\nrepository 3 of 3: {roots[2]}: its turn has not come: crashed: KeyError: 'ours'\ndone: " in out
         assert [turn.name for turn in turns] == ["one", "two"]
     assert sorted(closed) == ["one", "three", "two"] and len(records(roots[1])) == 1
+    [r], spent = told, [one["spent"] for root in roots for one in records(root)]
+    assert r["exit"] == 1 and r["spent"] == pytest.approx(sum(spent)) and spent[1] > 0
 
 
 def test_the_time_is_for_all_of_them(tested, capsys, monkeypatch, turns):

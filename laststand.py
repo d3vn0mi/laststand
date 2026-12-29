@@ -3474,25 +3474,25 @@ class Run:
             drop_worktree(self.root, path)  # also those of runs that were killed
 
     def attempt(self, step) -> None:
-        """Do this. If something goes wrong that nobody has thought of, clean up and write the report first: end() has
-        the rest."""
+        """Do this. Even if something goes wrong that nobody has thought of, end() has to clean up and write the
+        report."""
         try:
             step()
         except BaseException as e:
             self.crash, self.stop, self.code = e, f"crashed: {type(e).__name__}: {e}", 1
 
-    def end(self, over=None) -> dict:
-        """Clean up, however it has ended. Returns the record. `over` gets that as well, even if a mistake of ours has
-        ended the run. That is raised in the end: its traceback helps to find it."""
+    def end(self) -> dict:
+        """Clean up, however it has ended. Returns the record."""
         self.close()
         if not self.code and not any(j["status"].startswith("ok") for j in self.log):
             self.code = 1  # nothing was delivered
-        record = self.save(self.stop, self.code)
-        if over:
-            over(record)
+        return self.save(self.stop, self.code)
+
+    def confess(self) -> None:
+        """Raise what has ended this run if it is a mistake of ours, once all else is done: its traceback helps to find
+        it."""
         if self.crash is not None and not isinstance(self.crash, (RuntimeError, OSError)):
             raise self.crash
-        return record
 
     def save(self, stop: str, code: int) -> dict:
         """The run record and the report. Written after every job: even a killed run leaves them."""
@@ -3548,11 +3548,16 @@ def call_afterwards(command: str, root: Path, r: dict, budget: Budget) -> str:
 
 
 def execute(*args, over=None, **options) -> dict:
-    """Do a Run, and clean up behind it however it ends. Returns its record, and `over` gets it: see Run.end()."""
+    """Do a Run, and clean up behind it however it ends. Returns its record. `over` gets that as well, even if a
+    mistake of ours has ended the run."""
     run = Run(*args, **options)
     note_signals()
     run.attempt(run.work)
-    return run.end(over)
+    record = run.end()
+    if over:
+        over(record)
+    run.confess()
+    return record
 
 
 def final_review(r: dict) -> dict:
@@ -5290,6 +5295,7 @@ class Several:
                 run.say = say
                 if run.stop:
                     plan.record = runs.pop(plan).end()
+                    run.confess()
                     if not HURRY:
                         say(f"note: without {as_typed(plan.root)}: {run.stop}")
                 else:
@@ -5305,22 +5311,26 @@ class Several:
                 say(f"\n{self.name(plan)}, with up to {budget.fmt(budget.left - run.reserve)}"
                     + ("" if deadline is None else f", done in {span(time_left)} at most"))
                 run.attempt(run.work)
-                del runs[plan]
-                run.end(plan.over)
+                plan.over(runs.pop(plan).end())
                 self.budget.spent += budget.spent - before
                 self.ended, made = run.over, made + len(run.made)
-        finally:
+                run.confess()
+        except BaseException as e:
+            stop = f"crashed: {type(e).__name__}: {e}"
+            raise
+        finally:  # also then, somebody may be waiting for a sign: see afterwards()
             for run in runs.values():
                 run.close()
-        return self.over(stop)
+            self.over(stop)
+        return self.record
 
     def no_more(self, deadline: float | None) -> str:
         """Why no other repository gets its turn, or ""."""
         late = deadline is not None and time.time() >= deadline
         return "interrupted" if HURRY else self.ended or "the deadline has come" * late
 
-    def over(self, stop: str) -> dict:
-        """Say what all runs have brought together. Returns their records, in one document."""
+    def over(self, stop: str) -> None:
+        """Say what all runs have brought together, and put their records into one document."""
         runs = [plan.record for plan in self.plans if plan.record]
         self.without |= {plan.root: f"its turn has not come: {stop}" for plan in self.plans if not plan.record}
         say()
@@ -5337,7 +5347,6 @@ class Several:
         self.record = self.with_those_left_out(
             repositories=runs, unit=budget.unit, budget=budget.total, spent=round(budget.spent, 4),
             stop=stop or "all have had their turn", exit=code)
-        return self.record
 
     def afterwards(self) -> None:
         """Start what the user wants, once for all of them."""
