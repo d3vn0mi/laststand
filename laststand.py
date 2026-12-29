@@ -302,15 +302,22 @@ CODE_EXT: set = set()  # the files that count as source: `code` in there
 FACTS: dict = {}  # what git has said about a folder: see fact()
 
 
+def tables() -> list:
+    """What is in the first four of these right now: it is for one repository. put_back() makes it count again."""
+    return [table.copy() for table in (MODELS, MODES, KINDS, CODE_EXT)]
+
+
+def put_back(contents: list) -> None:
+    for table, content in zip((MODELS, MODES, KINDS, CODE_EXT), contents, strict=True):
+        table.clear()
+        table.update(content)
+
+
 def start_over() -> None:
     """Fill these tables with what is built in, and nothing else. Settings files can add to them, for one run."""
     kinds = {name: Kind(**{key.replace("-", "_"): value for key, value in table.items()})
              for name, table in BUILT_IN["job"].items()}
-    for table, content in ((MODELS, BUILT_IN["model"]), (MODES, BUILT_IN["mode"]), (KINDS, kinds)):
-        table.clear()
-        table.update(content)
-    CODE_EXT.clear()
-    CODE_EXT.update(BUILT_IN["settings"]["code"])
+    put_back([BUILT_IN["model"], BUILT_IN["mode"], kinds, BUILT_IN["settings"]["code"]])
     FACTS.clear()
 
 
