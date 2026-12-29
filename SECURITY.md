@@ -79,8 +79,8 @@ credits you unless you prefer not to be named.
   that name a program to run: `core.fsmonitor`, external diff tools, `textconv` and others. laststand takes no program
   from the current directory, where Windows would look first. The command that runs your tests can, as it could in
   your terminal.
-- Control characters and characters that nobody can see are removed from file names and from model output,
-  before they reach a prompt or a terminal.
+- Control characters and characters that nobody can see are removed from the names of files and folders and from model
+  output, before they reach a prompt or a terminal.
 - What others have written is never shown as a page, and no line of a scan or a plan begins with it. Answers of a model
   are plain text files. In the report they are indented, and titles, messages and names stand between backticks.
   Markdown leaves all of that alone. So no picture in there can carry off what a job has read.

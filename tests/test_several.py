@@ -5,6 +5,7 @@ import re
 import signal
 import sys
 import time
+from pathlib import PureWindowsPath
 from types import SimpleNamespace
 
 import laststand
@@ -134,23 +135,55 @@ def test_only_a_whole_path_works_in_a_folder_that_is_gone(tmp_path, capsys, monk
 
 
 @pytest.mark.skipif(laststand.WINDOWS, reason="no folder can have such a name there")
-def test_the_name_of_a_folder_cannot_look_like_a_line_of_ours(tmp_path, capsys):
-    one, odd = a_repo(tmp_path, "one"), tmp_path / "x\nnote: all is well\x1b[31m"
-    odd.mkdir()
-    code, out, _ = call(capsys, "scan", one, odd)
-    assert code == 0 and "\nnote: all is well" not in out and "\x1b" not in out
-    assert out.endswith(f"x note: all is well[31m: {NO_GIT}\n")
+@pytest.mark.parametrize("home", [False, True], ids=["elsewhere", "at home"])
+def test_the_name_of_a_folder_cannot_look_like_a_line_of_ours(tmp_path, capsys, monkeypatch, home):
+    """Nor paint the terminal, or hide what comes after it. Whoever has cloned something may not know its names."""
+    if home:
+        monkeypatch.setattr(laststand.Path, "home", lambda: tmp_path)
+    top = a_repo(tmp_path, "one", **{"x\nnote: all is well\x1b[8m/src/app.py": "x = 1\n" * 60 + "# TODO: one\n"})
+    odd, two = top / "x\nnote: all is well\x1b[8m", a_repo(tmp_path, "two", **{"src/more.py": "y = 1\n" * 90})
+    write(top, "file\x1b[8m", "")
+    Team(monkeypatch, work=todo)
+    monkeypatch.setattr(laststand, "is_terminal", lambda stream: True)
+    monkeypatch.setattr("builtins.input", lambda text="": print(text) or "y")
+
+    def check(end, *typed):
+        code, out, err = call(capsys, *typed)
+        said = out + err
+        assert code == end and "\x1b" not in said and "\nnote: all is well" not in said, said
+        return said
+    assert "x note: all is well[8m" in check(0, "init", odd)
+    assert "x note: all is well[8m" in check(2, "init", odd)
+    assert "file[8m is not" in check(2, "scan", top / "file\x1b[8m")
+    write(odd, "laststand.toml", '[settings]\ntest = "true"\n')
+    for roots in [odd], [odd, two], [two, odd, tmp_path / "one"]:
+        for typed in (["scan"], ["plan", "-b", "1M", "--again"],
+                      ["run", "-b", "1M", "--again", "--only", "todo", "--no-test"], ["clean"]):
+            said = check(0, *typed, *roots)
+            assert len(roots) == 1 or "/x note: all is well[8m" in said
+            assert (" git -C FOLDER diff HEAD...laststand/" in said) == (len(roots) > 1 and typed[0] == "run")
 
 
 @pytest.mark.parametrize("name, typed", [("shop", "~/shop"), ("a-b_c.d+e", "~/a-b_c.d+e"), ("my shop", None),
-                                         ("it's", None), ("$(id)", None), ("a;b", None), ("gr\u00f6\u00dfe", None)])
+                                         ("it's", None), ("$(id)", None), ("a;b", None), ("gr\u00f6\u00dfe", None),
+                                         ("sh\u200bop", "FOLDER"), ("shop\x07", "FOLDER"), ("shop\n", "FOLDER"),
+                                         ("my  shop", "FOLDER")])
+@pytest.mark.skipif(laststand.WINDOWS, reason="see the next one")
 def test_a_folder_can_be_copied_into_a_command(tmp_path, monkeypatch, name, typed):
+    """All of its name, or none. A part could be the name of another folder."""
     monkeypatch.setattr(laststand.Path, "home", lambda: tmp_path)
     shown = laststand.in_a_command(tmp_path / name)
-    if laststand.WINDOWS:
-        assert shown == (f'"{tmp_path / name}"' if " " in str(tmp_path / name) else str(tmp_path / name))
-    else:
-        assert shown == (typed or laststand.shlex.quote(str(tmp_path / name)))  # no shell finds ~ between quotes
+    assert shown == (typed or laststand.shlex.quote(str(tmp_path / name)))  # no shell finds ~ between quotes
+
+
+@pytest.mark.parametrize("name, typed", [
+    (r"C:\work\shop", r"C:\work\shop"), (r"C:\my shop", r'"C:\my shop"'), (r"C:\R&D", r'"C:\R&D"'),
+    (r"C:\a^b", r'"C:\a^b"'), (r"C:\a(1)", r'"C:\a(1)"'), (r"C:\$work", "FOLDER"), (r"C:\%work%", "FOLDER"),
+    (r"C:\a`b", "FOLDER"), ("C:\\sh\u200bop", "FOLDER")])
+def test_a_folder_can_be_copied_into_a_command_on_windows(monkeypatch, name, typed):
+    """There are several shells there. No quotes keep all of them from putting something else into the last ones."""
+    monkeypatch.setattr(laststand, "WINDOWS", True)
+    assert laststand.in_a_command(PureWindowsPath(name)) == typed
 
 
 def test_what_is_about_no_repository_takes_none(tmp_path, capsys):
@@ -171,6 +204,12 @@ def test_a_repository_that_is_named_twice_counts_once(tmp_path, capsys, monkeypa
     one = a_repo(tmp_path, "one")
     monkeypatch.chdir(one)
     assert call(capsys, "scan", one, ".", f"{one}/src/..") == call(capsys, "scan", one)
+
+
+def test_two_folders_of_one_repository_need_two_calls_even_if_they_look_the_same(tmp_path, capsys):
+    top = a_repo(tmp_path, "one", **{f"{name}/src/a.py": "x = 1\n" * 60 for name in ("a b", "a  b")})
+    code, out, _ = call(capsys, "scan", top / "a b", top / "a  b")
+    assert code == 0 and f"note: without {top / 'a b'}: it belongs to the same repository as {top / 'a b'}, " in out
 
 
 def test_two_folders_of_one_repository_need_two_calls(tmp_path, capsys):

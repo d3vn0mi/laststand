@@ -3840,13 +3840,16 @@ MODEL_NAME = re.compile(r"[a-z0-9][\w.:/@-]{0,199}(\[1m\])?", re.I | re.A)  # it
 def as_typed(path: Path) -> str:
     """A path as the user would write it."""
     home = Path.home()
-    return f"~/{path.relative_to(home).as_posix()}" if path.is_relative_to(home) else one_line(str(path))
+    return one_line(f"~/{path.relative_to(home).as_posix()}" if path.is_relative_to(home) else str(path))
 
 
 def in_a_command(path: Path) -> str:
-    """A path that can be copied into a command line."""
+    """A path that can be copied into a command line. If not all of it can be seen, or if the shells on Windows do not
+    agree on what it means between quotes, the user has to fill it in."""
+    if one_line(str(path)) != str(path) or WINDOWS and re.search("[$%`]", str(path)):
+        return "FOLDER"
     if WINDOWS:
-        return f'"{path}"' if " " in str(path) else str(path)
+        return str(path) if re.fullmatch(r"[\w.:\\/+-]+", str(path)) else f'"{path}"'
     typed = as_typed(path)
     return typed if re.fullmatch(r"~?[\w./+-]+", typed, re.A) else shlex.quote(str(path))
 
@@ -4191,12 +4194,12 @@ EXAMPLE = """\
 def init(root: Path) -> None:
     for folder in folders_above(root):
         if os.path.lexists(there := folder / "laststand.toml"):
-            raise RuntimeError(f"{there} is there already"
+            raise RuntimeError(f"{one_line(str(there))} is there already"
                                + (". Another one in here would take its place" if folder != root else ""))
     path = root / "laststand.toml"
     with path.open("x", encoding="utf-8") as fh:
         fh.write(EXAMPLE)
-    say(f"{path} is an example. Nothing in it counts before you remove the # in front of it")
+    say(f"{one_line(str(path))} is an example. Nothing in it counts before you remove the # in front of it")
 
 
 # ----------------------------------------------------------------- what earlier runs have left behind
@@ -4659,7 +4662,7 @@ def main(argv=None) -> int:
         return 2
     for root in roots:
         if not root.is_dir():
-            say(f"error: {root} is not a directory", sys.stderr)
+            say(f"error: {one_line(str(root))} is not a directory", sys.stderr)
             return 2
     # With --json, stdout is for the document alone, and all that is for people goes where the errors go. So somebody
     # can still read the plan and answer the question, while a program reads the result.
@@ -4797,8 +4800,9 @@ class Plan:
         skipped = self.past.skipped  # known only now
         say(f"scan: {many(len(tasks), 'job')} could be done here, with about "
             f"{human(sum(tokens for _, tokens in tasks))} tokens in all")
-        say(f"folder: {self.root}, {many(len(s.code), 'source file')}, {many(len(s.tests), 'test file')}, about "
-            f"{human(s.tokens)} tokens, {'with' if s.is_git else 'without'} git"
+        say(f"folder: {one_line(str(self.root))}, {many(len(s.code), 'source file')}, "
+            f"{many(len(s.tests), 'test file')}, about {human(s.tokens)} tokens, "
+            f"{'with' if s.is_git else 'without'} git"
             + (f", uncommitted changes in {many(len(s.dirty), 'file')}" if s.dirty else ""))
         self.show_files()
         say(f"tests: {one_line(s.test) or 'none'}{self.by}")
@@ -5127,8 +5131,9 @@ class Several:
         for root in roots:
             name = as_typed(root)
             try:
-                if (first := places.setdefault(state_dir(root), name)) != name:  # or it would do the same jobs twice
-                    raise RuntimeError(f"it belongs to the same repository as {first}, and needs a call of its own")
+                if (first := places.setdefault(state_dir(root), root)) != root:  # or it would do the same jobs twice
+                    raise RuntimeError(f"it belongs to the same repository as {as_typed(first)}, and needs a call of "
+                                       "its own")
                 args = what_counts(typed, root, ask and (lambda text, name=name: ask(f"repository: {name}\n\n{text}")))
                 if args.cmd == "run":
                     locks.enter_context(run_lock(root))

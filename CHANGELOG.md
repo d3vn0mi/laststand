@@ -17,6 +17,11 @@ settled.
   [Several repositories](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#several-repositories) has
   the rules.
 
+### Fixed
+
+- `scan`, `init` and the message about a folder that is none showed the name of a folder as it is. One with control
+  characters in it, such as a cloned repository can bring along, could hide or fake lines in the terminal.
+
 ## [0.3.0] - 2026-12-29
 
 Runs leave branches and files behind. One command now finds those that you no longer need, and removes them once you
