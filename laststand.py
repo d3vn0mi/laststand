@@ -5210,11 +5210,14 @@ class Several:
         return r["exit"], r
 
     def show_scans(self) -> dict:
-        documents = []
-        for plan in self.plans:
-            put_back(plan.tables)
-            say(("\n" if documents else "") + self.name(plan))
+        documents, first = [], self.plans[0]
+        names = {plan: self.name(plan) for plan in self.plans}  # the numbers stay, even if one is left out now
+
+        def step(plan: Plan) -> None:
+            say(names[plan] if plan is first else f"\n{names[plan]}")
             documents.append(plan.show_scan())
+        self.each(step)
+        self.some_are_left()
         self.show_notes()
         return self.with_those_left_out(repositories=documents)
 

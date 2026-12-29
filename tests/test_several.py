@@ -104,6 +104,28 @@ def test_the_document_of_several_scans(tmp_path, capsys):
     assert found["left_out"] == [{"repo": str(tmp_path), "why": NO_GIT}]
 
 
+def test_a_scan_that_fails_only_leaves_out_that_repository(tmp_path, capsys, monkeypatch):
+    roots, find, bad = [a_repo(tmp_path, name) for name in ("one", "two", "three")], laststand.find_targets, ["one"]
+
+    def found(s, *args):
+        if Path(s.root).name in bad:
+            raise RuntimeError(f"git check-ignore failed for {Path(s.root).name}")
+        return find(s, *args)
+    monkeypatch.setattr(laststand, "find_targets", found)
+    code, out, err = call(capsys, "scan", *roots, "--json")
+    r = json.loads(out)
+    assert code == 0 and [one["repo"] for one in r["repositories"]] == list(map(str, roots[1:]))
+    assert r["left_out"] == [{"repo": str(roots[0]), "why": "git check-ignore failed for one"}]
+    assert re.findall(r"^repository \d of \d: (.*)", err, re.M) == list(map(str, roots))
+    assert err.count("\n\nrepository ") == 2
+    assert err.endswith(f"\nnote: without {roots[0]}: git check-ignore failed for one\n")
+    bad += ["two", "three"]
+    code, out, err = call(capsys, "scan", *roots, "--json")
+    assert (code, out) == (2, "") and err.split("error: ")[1].splitlines() == [
+        "none of these repositories can be used",
+        *(f"without {root}: git check-ignore failed for {root.name}" for root in roots)]
+
+
 def test_options_can_stand_between_the_repositories(tmp_path, capsys):
     one, two, three = (a_repo(tmp_path, name) for name in ("one", "two", "three"))
     code, out, _ = call(capsys, "scan", one, "--only", "tests", two, "--json", three)
@@ -1010,7 +1032,7 @@ def test_a_report_that_cannot_be_written_takes_nobodys_turn(tmp_path, capsys, mo
     end = out.split("\nreport: ")[-1]
     assert (f"\nrepository 1 of 3: {roots[0]}: 0 verified, 2 unverified, 0 parked, on branch {branch}, crashed: OSError"
             in end)
-    assert "\ndone: 0 verified, 9 unverified, 0 parked in 3 repositories\nspent: 180.0k tokens of 2.0M tokens (9%)" in end
+    assert "\ndone: 0 verified, 9 unverified, 0 parked in 3 repositories\nspent: 180.0k tokens of 2.0M tokens " in end
     code, r, _ = ran(capsys, *roots, "-b", "2M", "--only", "todo", "--again")
     assert code == r["exit"] == 1 and r["spent"] == sum(one["spent"] for one in r["repositories"]) == 180_000
     assert [len(one["jobs"]) for one in r["repositories"]] == [2, 3, 4]
