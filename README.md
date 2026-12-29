@@ -202,6 +202,7 @@ about JSON.
 
 1. **Scan.** It reads the repository on your machine, without a model: file sizes, how often files
    change, TODO markers, source files without tests, a missing README or CI, dependency manifests.
+   Rust files with a `#[cfg(test)]` attribute count as tested.
 2. **Build jobs.** Write tests, resolve TODOs, hunt bugs, simplify, write the README or a CI workflow,
    audit security and dependencies, review recent changes, map the architecture, and what you have added yourself.
    What earlier runs have done is left out.

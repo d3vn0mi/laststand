@@ -279,6 +279,25 @@ def test_build_tasks_kinds_and_untested(plain):
     assert all(t.write == laststand.KINDS[t.kind].write for t in tasks if t.kind != "custom")
 
 
+def test_inline_rust_tests_do_not_generate_duplicate_jobs(tmp_path):
+    tested_dir = tmp_path / "tested"
+    tested_dir.mkdir()
+    plain_dir = tmp_path / "plain"
+    plain_dir.mkdir()
+    source = "".join(f"fn work_{i}() {{}}\n" for i in range(24))
+    (tested_dir / "parser.rs").write_text(source + "  #[cfg(test)]\nmod tests { #[test] fn works() {} }\n")
+    (tested_dir / "spaced.rs").write_text(source + "#[cfg ( test )]\nmod tests { #[test] fn works() {} }\n")
+    (plain_dir / "parser.rs").write_text(source)
+    (plain_dir / "comment.rs").write_text(source + "// #[cfg(test)]\n")
+    (plain_dir / "other.py").write_text("x = 1\n" * 24 + "#[cfg(test)]\n")
+    s = scan(tmp_path)
+    assert len(s.code) == 5 and not s.tests
+    assert {t.title for t in build_tasks(s) if t.kind == "tests"} == {
+        "Write tests for plain/parser.rs", "Write tests for plain/comment.rs",
+        "Write tests for plain/other.py",
+    }
+
+
 def test_scan_git_repo_and_review_task(repo):
     s = scan(repo)
     assert s.is_git and not s.dirty and s.base == sh(repo, "rev-parse", "main")

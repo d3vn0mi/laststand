@@ -48,7 +48,7 @@ targets. Each finding turns into a job:
 
 | Kind | Edits | One job per | Worth | Cost: tokens per start | plus, per token of the target |
 |---|---|---|---|---|---|
-| `tests` | yes | source file of 20 lines or more without a test named after it | 60 | 8,000 | 9.5 |
+| `tests` | yes | source file of 20 lines or more without a test named after it or a Rust `#[cfg(test)]` attribute | 60 | 8,000 | 9.5 |
 | `todo` | yes | source file with TODO, FIXME, HACK or XXX | 45 | 6,000 | 4.0 |
 | `bughunt` | yes | busy source file of 50 lines or more | 70 | 6,000 | 4.2 |
 | `refactor` | yes | source file of 300 lines or more | 30 | 6,000 | 7.5 |

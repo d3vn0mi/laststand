@@ -817,6 +817,7 @@ class FileInfo:
     todos: int
     is_test: bool
     churn: int = 0
+    has_inline_tests: bool = False
 
 
 @dataclass
@@ -900,7 +901,9 @@ def look_at(root: Path, name: str) -> FileInfo | None:
         return None
     text = (root / name).read_text(encoding="utf-8", errors="ignore")
     lines = text.count("\n") + (not text.endswith("\n"))
-    return FileInfo(name, size, lines, len(TODO_RE.findall(text)), is_test_path(name))
+    # Rust unit tests commonly live alongside the implementation, behind #[cfg(test)].
+    inline = name.lower().endswith(".rs") and bool(re.search(r"(?m)^[ \t]*#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]", text))
+    return FileInfo(name, size, lines, len(TODO_RE.findall(text)), is_test_path(name), has_inline_tests=inline)
 
 
 def _candidate_files(root: Path, listed: list | None):
@@ -1533,7 +1536,7 @@ def build_tasks(s: RepoScan, custom=(), custom_write=(), per_kind: int = 5, comm
 
     hot, everything = sorted(code, key=heat, reverse=True), {f.path: f.loc for f in s.files}
     tested = tested_names([f.path for f in s.tests] + s.absent_tests)
-    for f in (f for f in hot if "_".join(_words(Path(f.path).stem)) not in tested):
+    for f in (f for f in hot if not f.has_inline_tests and "_".join(_words(Path(f.path).stem)) not in tested):
         add("tests", f.path, {"path": f.path}, f.size / 4, sig(f), about={f.path: f.loc}, most=per_kind)
     for f in sorted((f for f in code if f.todos), key=lambda f: -f.todos):
         add("todo", f.path, {"path": f.path, "todos": f.todos}, f.size / 4,

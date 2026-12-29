@@ -8,6 +8,10 @@ settled.
 
 ## [Unreleased]
 
+### Fixed
+
+- Rust source files with `#[cfg(test)]` inline tests count as tested, and get no new test-writing job (#1).
+
 ## [0.2.0] - 2026-12-29
 
 A run you can walk away from: several jobs work at a time, only what passes your tests lands, nothing is bought twice,
