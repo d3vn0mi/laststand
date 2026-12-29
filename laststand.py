@@ -75,7 +75,7 @@ smart-model = "haiku"
 thrifty = false
 only = []
 code = [".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".rb", ".php", ".c", ".cc", ".cpp", ".h", ".hpp",
-        ".cs", ".kt", ".swift", ".scala", ".sh", ".lua"]
+        ".cs", ".kt", ".swift", ".scala", ".sh", ".lua", ".dart"]
 
 # price: list price in $ per million input tokens on 2026-12-27 (Haiku 5.5, Sonnet 5.6, Opus 5.6)
 # quality: scales the value that a job delivers
