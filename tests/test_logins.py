@@ -404,6 +404,7 @@ def test_what_git_cannot_say_is_not_taken_for_a_folder_without_git(code, capsys,
     ours(table("work", code / "work"))
     assert (who(capsys, copy), who(capsys, notes)) == (TEAM, MAX)
     unsure = f"nobody can tell whose code is in {copy}: git rev-parse failed: "
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")  # some machines say there that the owner does not matter
     monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
     for root in copy, copy / "src":
         assert who(capsys, root).startswith(unsure) and "ownership" in who(capsys, root)
