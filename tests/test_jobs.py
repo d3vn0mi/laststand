@@ -1370,7 +1370,8 @@ def test_the_question_on_a_real_terminal(shop, trap, program):
         termios.tcsetwinsize(side, (24, 60))
         p = subprocess.Popen([sys.executable, laststand.__file__, "scan", str(shop), *["--json"] * program],
                              stdin=side, stdout=subprocess.DEVNULL if program else side, stderr=side,
-                             env={**os.environ, "COLUMNS": "200", "LINES": "200"}, start_new_session=True)
+                             start_new_session=True, env={**os.environ, "LASTSTAND_HOME": str(laststand.HOME),
+                                                          "COLUMNS": "200", "LINES": "200"})
         os.close(side)
         seen = b""
         while b"\nDo you agree to all of this? [y/N] " not in seen:
@@ -1382,6 +1383,7 @@ def test_the_question_on_a_real_terminal(shop, trap, program):
                 seen += more
         os.close(ours_)
         assert p.wait(30) == 0 and sprung() == runs
+        assert (laststand.state_dir(shop) / "agreed").is_file() == runs  # not in your home
         lines = seen.decode().replace("\r", "").split("\n")
         command = lines[lines.index("each in [job.chore]") + 1:]
         command = command[:command.index("")]
@@ -1400,7 +1402,8 @@ def test_a_long_question_in_a_real_window(shop, program):
     termios.tcsetwinsize(side, (14, 100))
     p = subprocess.Popen([sys.executable, laststand.__file__, "scan", str(shop), *["--json"] * program],
                          stdin=side, stdout=subprocess.DEVNULL if program else side, stderr=side,
-                         env={**os.environ, "LINES": "200"}, start_new_session=True)
+                         start_new_session=True,
+                         env={**os.environ, "LASTSTAND_HOME": str(laststand.HOME), "LINES": "200"})
     os.close(side)
     seen = b""
     while b"Press Enter to read on" not in seen:
