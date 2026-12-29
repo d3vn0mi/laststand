@@ -44,6 +44,7 @@ try:
     import fcntl
 except ImportError:  # Windows
     fcntl = None
+    import ctypes
     import msvcrt
 
 WINDOWS = os.name == "nt"
@@ -435,8 +436,8 @@ def indented(text: str) -> str:
 
 
 def many(n: int, what: str) -> str:
-    """12 jobs, but 1 job."""
-    return f"{n:,} {what}{'s' * (n != 1)}"
+    """12 jobs, but 1 job. 2 branches, but 1 branch."""
+    return f"{n:,} {what}{('es' if what.endswith('ch') else 's') * (n != 1)}"
 
 
 def some(names: list) -> str:
@@ -1359,7 +1360,15 @@ WORTH = {"kept": True, "verified": True, "dropped": False, "rejected": False}
 LITTLE = 0.1  # of the lines that a job was about. Once more than this has changed, it is worth doing again
 RUNS = 20  # so many are looked at, for each folder of a repository
 OURS = ("laststand/[0-9]*", "laststand-[0-9]*")  # the branches that runs make, here or on another computer
+PULLS = ("pr/[0-9]*", "pull/[0-9]*", "merge-requests/[0-9]*")  # names under which people let git fetch pull requests
 ONE_FILE = re.compile(r":\d+ \d+ [0-9a-f]+ ([0-9a-f]+) \w\0([^\0]+)")  # in what git prints with --raw -z
+
+
+def theirs(*aliases: str) -> tuple:
+    """All other branches, for git. A pull request is none: nobody has agreed to that yet. Nor is an alias, a name that
+    only leads to another branch."""
+    here, away = (*OURS, *aliases), (*(f"*/{name}" for name in (*OURS, *PULLS)), *aliases)
+    return (*(f"--exclude={name}" for name in here), "--branches", *(f"--exclude={name}" for name in away), "--remotes")
 
 
 def job_id(kind: str, key: str) -> str:
@@ -1398,8 +1407,7 @@ class Past:
         # A commit that was squashed or cherry-picked has another name. But it leaves the same files.
         since = f"--since=@{max(0, min(r['began'] for r in runs) - 86_400)} +0000"  # not every clock is right
         log = _git(s.root, "-c", "diff.relative=false", "log", "--raw", "-z", "--no-abbrev", "--no-renames",
-                   "--format=%x01%H", since, "HEAD", *(f"--exclude={name}" for name in OURS), "--branches",
-                   *(f"--exclude=*/{name}" for name in OURS), "--remotes", "--")
+                   "--format=%x01%H", since, "HEAD", *theirs(), "--")
         commits = {name: ONE_FILE.findall(files) for name, files in re.findall(r"\x01(\w+)\0([^\x01]*)", log.stdout)}
         for r in reversed(runs):  # the newest one has the last word
             with contextlib.suppress(Exception):
@@ -4091,6 +4099,281 @@ def init(root: Path) -> None:
     say(f"{path} is an example. Nothing in it counts before you remove the # in front of it")
 
 
+# ----------------------------------------------------------------- what earlier runs have left behind
+
+# All of that has the time in its name at which the run began. A number behind it can belong to a second run within that
+# second, to a second branch, or to the name of a job. Nobody can tell, so all that has the same time counts as one run.
+WHEN = "([0-9]{8}-[0-9]{6})"
+RUN_BRANCH = re.compile(rf"refs/(?:heads|remotes/.+)/(laststand[/-]{WHEN}(?:-[0-9]+)*)")
+RUN_REPORT = re.compile(rf"report-{WHEN}(?:-[0-9]+)?\.md(?:\.new)?")
+# What belongs to a job has its id, and version 0.1 made these shorter. What belongs to a working copy has its number.
+RUN_OUTPUT = re.compile(rf"{WHEN}(?:-[0-9]+)?-(?:[a-z0-9-]+-[0-9a-f]{{6,7}}|(?:proposed|left)-[0-9]+|commits-run)"
+                        r"(?:-tests\.txt|\.txt|\.md|\.patch)?")
+AS_LEFT = re.compile(r":\d+ (\d+) [0-9a-f]+ ([0-9a-f]+) \w\0([^\0]+)")  # like ONE_FILE, and whether it can be started
+UNREAD = 7 * 86_400  # so many seconds the files of a run stay that nobody may have read yet
+
+
+@dataclass
+class Rest:
+    """What is left of a run, or a part of that, and what is to become of it."""
+    stamp: str
+    began: float
+    branches: dict = field(default_factory=dict)  # those that are here: name -> its last commit
+    away: dict = field(default_factory=dict)  # those that a server had when git last asked it, by their names in git
+    files: dict = field(default_factory=dict)  # path -> how many files that is: it can be a folder
+    open: dict = field(default_factory=dict)  # those of these branches with work that no other branch has
+    goes: bool = False
+    more: bool = False  # it stays, but not if the user wants all to go
+    why: str = ""
+
+    def judge(self, state: Path, root: Path, others: tuple, used: dict, everything: bool) -> list:
+        """Decide about it. Returns its parts: a branch can go before the files. `others` are the branches that are not
+        from runs, for git, and `used` says in which folder a branch is checked out."""
+        runs = runs_of(state, self.stamp)
+        made = set().union(*(run.commits for run in runs))
+        missing = {name: not_taken_over(root, end, others, next(
+            (run for run in runs if end in run.commits or run.branch and name.endswith(run.branch)), None))
+            for name, end in {**self.away, **self.branches}.items()}
+        commits = set().union(*missing.values())
+        self.open = {name: end for name, end in self.branches.items() if missing[name]}
+        if commits:
+            self.why = f"{many(len(commits), 'commit')} {'is' if len(commits) == 1 else 'are'} in no other branch"
+            if not self.open:
+                self.why += f" than {one_line(next(name for name in self.away if missing[name]))}"
+        elif missing:
+            self.why = "all of its work is in other branches"
+        elif made:
+            self.why = "its branch is gone"
+        else:
+            self.why = "it has made no commits" if runs else "nobody knows any more what it has made"
+        if places := [used[name] for name in self.branches if name in used]:
+            self.why = f"it is checked out in {one_line(places[0])}"
+        elif not set(self.open.values()) <= made:
+            self.why += ", and the last one is not from a run here"
+        elif commits and not everything:
+            self.more = True
+        elif self.files and not everything and time.time() - self.began < UNREAD:
+            unread = replace(self, branches={}, more=True, why="less than a week old, and perhaps still unread")
+            return [replace(self, files={}, goes=True), unread] if self.branches else [unread]
+        else:
+            self.goes = True
+        return [self]
+
+    def __str__(self) -> str:
+        patches = sum(path.suffix == ".patch" for path in self.files)
+        files = many(sum(self.files.values()), "file") + f" ({many(patches, 'patch')})" * bool(patches)
+        return " and ".join([*self.branches, *([files] if self.files else [])]) + (
+            "" if self.branches else f" of run {self.stamp}")
+
+    def remove(self, root: Path) -> list:
+        """Remove the branches, and then the files: only they say what is on a branch. What is gone is not in here any
+        more. Returns what to say about the rest."""
+        for name, end in list(self.branches.items()):
+            if git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}") != end:
+                return [f"run {self.stamp} stays: {name} has changed in the meantime"]
+            p = _git(root, "branch", "-D", "--", name)  # not if somebody has checked it out by now
+            if p.returncode:
+                return [f"run {self.stamp} stays: {p.stderr}"]
+            del self.branches[name]
+        said = []
+        for path in list(self.files):
+            try:
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+                del self.files[path]
+            except (OSError, RecursionError) as e:
+                said.append(f"{path} stays: {getattr(e, 'strerror', '') or e}")
+        return said
+
+
+def size(rests: list) -> tuple[int, int]:
+    """How many branches and how many files there are in all of them."""
+    return sum(len(rest.branches) for rest in rests), sum(sum(rest.files.values()) for rest in rests)
+
+
+def amount(branches: int, files: int) -> str:
+    return " and ".join(many(n, what) for n, what in ((branches, "branch"), (files, "file")) if n)
+
+
+class Made(NamedTuple):
+    """What a run has written down about itself."""
+    commits: set
+    branch: str  # the last one, if it had to leave the first
+    base: str  # the commit that it began from
+    began: int
+
+
+def runs_of(state: Path, stamp: str) -> list:
+    """What there is to know about the runs that began then."""
+    runs = []
+    for file in state.glob(f"run-{stamp}*.json"):
+        with contextlib.suppress(Exception):  # not a whole one, or one of version 0.1, which did not name the commits
+            r = json.loads(file.read_text(encoding="utf-8"))
+            base = r["base"] if re.fullmatch("[0-9a-f]{40,64}", r["base"]) else ""
+            runs.append(Made({j["commit"] for j in r["jobs"] if j["commit"]}, r["branch"], base, int(r["began"])))
+    return runs
+
+
+def not_taken_over(root, end: str, others: tuple, run: Made | None) -> set:
+    """The commits up to this one that are only in branches of laststand. None if the user has taken the work over in
+    another way: a commit that was squashed, rebased or cherry-picked has another name, but it leaves the same files.
+
+    So for each file that this branch has changed since the run began, there must be a commit in another branch that
+    leaves it just like this. It must have come after the last change on this branch, and it must have been written
+    since the run began. If others had such a file before, that says nothing: the run may have gone back to it for a
+    reason."""
+    listed = set(git(root, "rev-list", end, "--not", *others, "--", check=True).split())
+    if not (listed and run and run.base):
+        return listed
+    raw = ("--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none")
+
+    def changes(date: str, *commits: str) -> list:
+        """The dates of these commits, and what git says about their files. Nothing if git cannot tell. Of a merge, it
+        only names what is not as in one of its parents: the rest is from there."""
+        log = git(root, "-c", "diff.relative=false", "log", "--root", "-c", *raw, f"--format=/{date}", *commits, "--")
+        parts = re.split(r"(?:^|\0)/(\d+)(?=\0)", log)  # no name of a file begins with a slash
+        return [(int(when), files) for when, files in zip(parts[1::2], parts[2::2], strict=True) if ":" in files]
+
+    own = changes("%ct", end, "--not", run.base, *others)
+    names = {name for _, files in own for name in re.findall(r":[^\0]+\0([^\0]+)", files)}
+    differ = AS_LEFT.findall(git(root, "diff-tree", "-r", *raw, run.base, end, "--"))
+    if left := {file for file in differ if file[2] in names}:
+        since = f"--since=@{max(when for when, _ in own)} +0000"
+        if left <= {file for when, files in changes("%at", since, *others, f"^{run.base}") if when >= run.began
+                    for file in AS_LEFT.findall(files)}:
+            return set()
+    return listed
+
+
+def branches_in(root) -> tuple[dict, list]:
+    """All branches with their last commits, by their full names, and the names that only lead to one of them."""
+    ends, aliases = {}, []
+    p = _git(root, "for-each-ref", "--format=%(objectname) %(refname) %(symref)", "refs/heads", "refs/remotes")
+    if p.returncode or re.search(f"laststand[/-]{WHEN}", p.stderr):  # a branch that git cannot read is not gone
+        raise git_failed("for-each-ref", p)
+    for line in p.stdout.split("\n")[:-1]:
+        end, ref, leads_to = line.split(" ")
+        if leads_to:
+            aliases.append(ref.split("/", 2)[2])
+        else:
+            ends[ref] = end
+    return ends, aliases
+
+
+def only_there(root, go: list, ends: list) -> set:
+    """The commits up to these ends that are nowhere else: in no branch that stays, not on a server, not under a tag."""
+    if not ends:
+        return set()
+    aliases = [f"--exclude={name}" for name in branches_in(root)[1]]
+    gone = [f"--exclude={name}" for rest in go for name in rest.branches]
+    return set(git(root, "rev-list", *ends, "--not", *aliases, *gone, "--branches", *aliases, "--remotes", "--tags",
+                   "--", check=True).split())
+
+
+def left_here(root: Path, state: Path, everything: bool) -> list:
+    """What earlier runs have left behind in this repository, the oldest first. Nothing counts that has another name
+    than they give."""
+    found: dict = {}
+
+    def of(stamp: str) -> Rest | None:
+        with contextlib.suppress(ValueError, OverflowError):  # there is no such day
+            began = time.mktime(time.strptime(stamp, "%Y%m%d-%H%M%S"))
+            return found.setdefault(stamp, Rest(stamp, began))
+        return None
+
+    others, used = theirs(), {}
+    if _git_can_protect(root):
+        ends, aliases = branches_in(root)
+        others = theirs(*aliases)
+        for ref, end in ends.items():
+            if (m := RUN_BRANCH.fullmatch(ref)) and (rest := of(m[2])):
+                if ref.startswith("refs/heads/"):
+                    rest.branches[m[1]] = end
+                else:
+                    rest.away[ref.removeprefix("refs/remotes/")] = end
+        place = ""
+        for line in git(root, "worktree", "list", "--porcelain", check=True).splitlines():
+            what, _, value = line.partition(" ")
+            if what == "worktree":
+                place = value
+            elif what == "branch":
+                used[value.removeprefix("refs/heads/")] = place
+    elif any((folder / ".git").exists() for folder in (root, *root.parents)):
+        git(root, "rev-parse", "--git-dir", check=True)  # or this is no folder without git: git only cannot say
+    for folder, pattern in (state, RUN_REPORT), (state / "out", RUN_OUTPUT):
+        for path in folder.glob("*"):
+            if (m := pattern.fullmatch(path.name)) and (rest := of(m[1])):
+                inside = () if path.is_symlink() else os.walk(path)
+                rest.files[path] = max(1, sum(len(files) for _, _, files in inside))
+    return [part for _, rest in sorted(found.items()) if rest.branches or rest.files
+            for part in rest.judge(state, root, others, used, everything)]
+
+
+def clean(root: Path, everything: bool, sure: bool) -> tuple[int, dict]:
+    """Show what earlier runs have left behind, ask, and remove it. Returns the exit code, and what has gone wrong."""
+    state = state_dir(root)
+    with run_lock(root) if state.is_dir() else contextlib.nullcontext():
+        rests = left_here(root, state, everything)
+        go, stay = [rest for rest in rests if rest.goes], [rest for rest in rests if not rest.goes]
+        total = amount(*size(go))
+        say(f"clean: {total or 'nothing'} can go" if rests else "clean: earlier runs have left nothing here")
+        for rest in stay:
+            say(f"keep: {rest}: {rest.why}")
+        if more := sum(rest.more for rest in stay):
+            which = f"{more} of these" if more < len(stay) else "this" if more == 1 else "these"
+            say(f"note: --all would remove {which} as well")
+        if copies_in(state / "work"):
+            say("note: the working copies of an earlier run stay: the next one saves what is in them")
+        for rest in go:
+            say(f"remove: {rest}: {rest.why}")
+        if not go:
+            return 0, {}
+        # A branch that is still on a server waits for the user there.
+        if any(not any(there.endswith(f"/{name}") for there in rest.away) for rest in go for name in rest.open):
+            say("note: jobs whose work you throw away are worth less here from then on")
+        if not sure:
+            if not somebody_is_here():
+                raise RuntimeError("nobody is here to agree to that. With --yes, it goes without a question")
+            open_ends = [end for rest in go for end in rest.open.values()]
+            count = len(only_there(root, go, open_ends))
+            only = f", and with that the only copy of {many(count, 'commit')}" if count else ""
+            if not confirm(f"\nRemove {total}{only}? [y/N] "):
+                return 1, {}
+            # That can have taken hours, and the user may have gone on with their work in between.
+            rests = left_here(root, state, everything)
+            if (lost := len(only_there(root, go, open_ends))) > count:
+                raise RuntimeError(f"by now, this would remove the only copy of {many(lost, 'commit')}. "
+                                   "So nothing was removed")
+        return remove(root, go, rests)
+
+
+def remove(root: Path, go: list, there: list) -> tuple[int, dict]:
+    """Remove what is left of these runs, one after the other. `there` is all that is left by now."""
+    ends = {name: end for rest in go for name, end in rest.branches.items()}
+    alone = only_there(root, go, list(ends.values()))
+    note_signals()  # from now on, none can hit in the middle of a run
+    before, stays = size(go), []
+    for rest in go:
+        if rest not in there:
+            stays.append(f"run {rest.stamp} stays: something about it has changed in the meantime")
+        elif not HURRY:
+            stays += rest.remove(root)
+    now = size(go)
+    if gone := amount(before[0] - now[0], before[1] - now[1]):
+        say(f"removed: {gone}")
+    for name, end in ends.items():
+        if end in alone and not any(name in rest.branches for rest in go):
+            say(f"note: to bring it back, as long as git still has it: git branch {name} {end[:12]}")
+    for why in stays:
+        say(f"note: {one_line(why)}")
+    if HURRY and any(now):
+        say("interrupted, the rest stays")
+        return 130, {}
+    return (2, {"stop": "not all of it could be removed"}) if stays else (0, {})
+
+
 # ----------------------------------------------------------------- command line
 
 def command_line() -> argparse.ArgumentParser:
@@ -4158,6 +4441,12 @@ def command_line() -> argparse.ArgumentParser:
             p.add_argument("--executor", choices=["claude", "mock"],
                            help="mock: go through the whole run without spending or changing anything")
             p.add_argument("-y", "--yes", action="store_true", help="do not ask before spending")
+    text = "list what earlier runs have left behind here, ask, then remove it"
+    p = sub.add_parser("clean", help=text, description=text)
+    p.add_argument("repo", nargs="?", default=".", help="the repository (default: the current folder)")
+    p.add_argument("--all", action="store_true", help="also what may still wait for you: work that is in no other "
+                                                      "branch, and the reports and patches of the last week")
+    p.add_argument("-y", "--yes", action="store_true", help="do not ask before removing")
     text = "write an example of a laststand.toml into the repository"
     sub.add_parser("init", help=text, description=text).add_argument("repo", nargs="?", default=".", help="where to")
     return ap
@@ -4175,16 +4464,28 @@ def confirm(question: str) -> bool:
     return answer(question) in ("y", "yes")
 
 
+def is_terminal(stream) -> bool:
+    """Whether somebody can type or read here. Windows says so of NUL as well, which is what a program gets that is
+    started without a window."""
+    if not (WINDOWS and stream.isatty()):
+        return stream.isatty()
+    try:
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno()))
+    except (OSError, ValueError, AttributeError):  # nobody knows
+        return True
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(ctypes.c_ulong())))
+
+
 def somebody_is_here() -> bool:
     """Whether there is anybody to answer a question, and to see it. What goes into a file, nobody sees. Behind a pipe,
     somebody can: with `| tee log`, for example."""
-    if not sys.stdin.isatty():
+    if not is_terminal(sys.stdin):
         return False
     try:
         kind = os.fstat(sys.stdout.fileno()).st_mode
     except (OSError, ValueError, AttributeError):  # nobody knows
         return True
-    return sys.stdout.isatty() or stat.S_ISFIFO(kind) or stat.S_ISSOCK(kind)
+    return is_terminal(sys.stdout) or stat.S_ISFIFO(kind) or stat.S_ISSOCK(kind)
 
 
 def agree(text: str) -> bool:
@@ -4232,7 +4533,7 @@ def main(argv=None) -> int:
                 if code == 2:  # the tests fail already
                     raise RuntimeError(found["stop"])
         except KeyboardInterrupt:  # before the first job; during one, execute() handles it
-            say("interrupted, no job was started")
+            say("interrupted, " + ("nothing was removed" if typed["cmd"] == "clean" else "no job was started"))
             code = 130
         except (RuntimeError, OSError) as e:
             say(f"error: {e}", sys.stderr)
@@ -4250,7 +4551,9 @@ def act(typed: dict, root: Path) -> tuple[int, dict]:
     if typed["cmd"] == "init":
         init(root)
         return 0, {}
-    args = settings(typed, root, agree if sys.stdin.isatty() and sys.stdout.isatty() else None)
+    if typed["cmd"] == "clean":
+        return clean(root, typed["all"], typed["yes"])
+    args = settings(typed, root, agree if is_terminal(sys.stdin) and is_terminal(sys.stdout) else None)
     if args.cmd != "scan" and not args.budget:
         raise RuntimeError("how much may this cost? Say so with --budget, such as -b 2M or -b '$5', or with "
                            f"budget in {own_file()}")

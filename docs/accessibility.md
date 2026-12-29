@@ -12,8 +12,9 @@ staying at the keyboard. This page says what works, and what does not yet.
 - **Each line makes sense by itself.** It begins with what it is about, and no number stands there without a word. Lines
   about a job begin with its number, or with "standby" or "not offered" if it has none.
 - **Nothing is cut off to fit.** In a narrow window or in large print, a long line wraps, and that is all.
-- **One question, answered by keyboard.** `run` asks once before it spends. `y` or `yes` starts it, anything
-  else does not, and `--yes` skips the question. There is no time limit on the answer. A repository that wants to
+- **One question, answered by keyboard.** `run` asks once before it spends, and `clean` once before it removes
+  anything. `y` or `yes` starts it, anything else does not, and `--yes` skips the question. There is no time limit on
+  the answer. A repository that wants to
   [bring its own jobs](settings.md#what-a-repository-can-only-ask-for) needs one more yes, the first time.
 - **You can walk away, and hear when it is over.** The terminal bell rings when a run ends. A
   [command of yours](scripts.md#when-a-run-is-over) can say aloud what it has brought, or send it to your phone. Closing

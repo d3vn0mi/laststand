@@ -19,7 +19,6 @@ Nothing is promised yet for the next version. What gets built first depends on w
   to it, once someone needs it and can test it.
 - **A share of the limit as a budget**, such as `-b 20%`. Claude Code says how many percent are used, but not how
   many tokens one is. laststand would have to measure that during the run, and plan again each time.
-- **`laststand clean`**, for old branches and reports.
 
 ## Not planned
 

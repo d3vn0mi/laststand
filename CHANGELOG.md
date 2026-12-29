@@ -8,6 +8,20 @@ settled.
 
 ## [Unreleased]
 
+### Added
+
+- `laststand clean` lists the branches, reports, answers and patches that earlier runs have left behind, asks, and
+  removes them. Work that is in no other branch stays, and so do the files of the last week. With `--all` they go as
+  well, and the question says how many commits are nowhere else.
+  [Cleaning up](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#cleaning-up) has the rules (#4).
+
+### Fixed
+
+- If git has fetched the pull request with the work of a run, the next run no longer takes that for work that you have
+  kept. The jobs wait for your review, as they do without the pull request.
+- On Windows, laststand took `NUL` for a terminal with somebody in front of it. A run without `--yes` that is started
+  that way, by a script for example, now ends with exit code 2 before `--smart` spends anything, as it does elsewhere.
+
 ## [0.2.2] - 2026-12-29
 
 ### Changed

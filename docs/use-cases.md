@@ -225,7 +225,8 @@ git cherry-pick 2e52c84 5392cd7              # or only these commits
 git branch -D laststand/20261229-061613      # or nothing
 ```
 
-laststand [learns from what you take](how-it-works.md#learning): those kinds of jobs are worth more next time.
+laststand [learns from what you take](how-it-works.md#learning): those kinds of jobs are worth more next time. And
+[`laststand clean`](how-it-works.md#cleaning-up) removes what is left of the runs that you are done with.
 
 ## When something else fits better
 

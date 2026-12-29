@@ -69,7 +69,7 @@ def calib(tmp_path):
 
 
 def sh(root, *args):
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, encoding="utf-8",
                           check=True).stdout.strip()
 
 

@@ -410,7 +410,7 @@ job. Everything else is in `~/.laststand`, or in the folder that `LASTSTAND_HOME
 | `work/` | The copies that jobs work in, during a run |
 | `bench/` | The copy that your commands run in |
 
-Reports can quote your code. They stay there until you delete them.
+Reports can quote your code. They stay there until you [remove them](#cleaning-up).
 
 On Windows, a path can usually have 260 characters at most, and a copy is some folders deeper than your checkout. If git
 says `Filename too long`, let `LASTSTAND_HOME` name a short folder, such as `C:\ls`.
@@ -418,3 +418,58 @@ says `Filename too long`, let `LASTSTAND_HOME` name a short folder, such as `C:\
 What a model has written is never shown as a page. In a preview, a picture in it could send what the job has read to
 somebody's server. So answers are plain text files. The report has the review of the commits, and how the other answers
 begin, indented by four spaces. Titles, messages and names stand between backticks. Markdown renders none of that.
+
+## Cleaning up
+
+`laststand clean` lists what earlier runs have left behind in a repository: branches, reports, answers and patches. Then
+it asks, and removes what can go. It spends nothing.
+
+```text
+$ laststand clean
+clean: 2 branches and 19 files can go
+keep: 6 files of run 20261227-220104: less than a week old, and perhaps still unread
+keep: laststand/20261228-231502 and 14 files (2 patches): 5 commits are in no other branch
+note: --all would remove these as well
+remove: laststand/20261214-230512 and 12 files (1 patch): all of its work is in other branches
+remove: 7 files of run 20261217-101205: its branch is gone
+remove: laststand/20261227-220104: all of its work is in other branches
+
+Remove 2 branches and 19 files? [y/N]
+```
+
+- **A branch** goes if other branches have all of its work, yours or those of a remote. A pull request that git has
+  fetched is no branch: nobody needs to have agreed to that.
+- **Reports, answers and patches** stay as long as the branch of their run waits for you, here or on a server. They also
+  stay for a week, because nobody can tell whether you have read them.
+- **With `--all`**, work that is in no other branch goes too, and the files of the last week. The question then says how
+  many commits are nowhere else.
+- **Even then, a branch stays** with all files of its run if it is checked out, here or in another worktree, or if you
+  have gone on with it: it ends with a commit that is in no other branch, and that no run here has made.
+
+After a merge, other branches have the commits of the run. A squash, a rebase and a cherry-pick make new ones. So
+`clean` also looks at the files. For each one that the branch has changed since the run began, there must be a commit in
+another branch that leaves it just like that. It has to be newer than the last change on the branch, and written since
+the run began. What others had before does not count: a run can take back a mistake, and then the file is as it was
+once.
+
+So a branch can stay although you have its work: if you have changed the same files as well, if you have put the work
+into an older commit of yours, or if there is no record of the run. The records of version 0.1 do not say enough either.
+Then delete it yourself with `git branch -D`, and `clean` takes the rest.
+
+A question can wait for hours. So `clean` looks at everything again once you have answered. What is not the same any
+more stays, and the exit code is 2. If git cannot read the repository, nothing goes.
+
+What you throw away with `--all` counts as [not wanted](#what-a-job-is-worth): such jobs are worth less here from then
+on. If the commits of a branch are nowhere else, as after a squash, the last lines have a command that brings it back.
+Do not wait with that: sooner or later, git deletes what is in no branch.
+
+It never touches
+
+- the records, `run-<timestamp>.json`, or the next run would do the same work once more, and `history.jsonl`
+- what you have agreed to
+- what a killed run was working on: the next run saves that
+- anything on a server
+- any file or branch with a name that no run gives.
+
+It is about the whole repository, whichever folder of it you name, and no run can begin there before you have answered.
+`--yes` skips the question. [In a script](scripts.md#without-a-question), nothing goes without it.

@@ -1,5 +1,6 @@
 import itertools
 import json
+import os
 import random
 import subprocess
 import sys
@@ -1210,6 +1211,24 @@ def test_outside_git_a_proposed_job_that_edits_is_not_even_shown(plain, monkeypa
     assert laststand.main(["plan", str(plain), "-b", "2M", "--smart"]) == 0
     out = capsys.readouterr().out
     assert "Proposal False" in out and "Proposal True" not in out
+
+
+@pytest.mark.parametrize("name, mode", [("stdin", "r"), ("stdout", "w")])
+def test_where_nothing_comes_from_or_goes_to_there_is_nobody(monkeypatch, name, mode):
+    """Windows says that this is a terminal."""
+    for stream in sys.stdin, sys.stdout:
+        monkeypatch.setattr(stream, "isatty", lambda: True, raising=False)
+    with open(os.devnull, mode, encoding="utf-8") as nothing:
+        monkeypatch.setattr(sys, name, nothing)
+        assert not laststand.somebody_is_here()
+
+
+@pytest.mark.skipif(not laststand.WINDOWS, reason="only Windows opens a window for a program")
+def test_in_a_window_there_is_somebody():
+    code = "import sys, laststand; sys.exit(7 if laststand.somebody_is_here() else 8)"
+    done = subprocess.run([sys.executable, "-c", code], cwd=Path(laststand.__file__).parent, timeout=60,
+                          creationflags=subprocess.CREATE_NEW_CONSOLE)
+    assert done.returncode == 7
 
 
 def test_smart_does_not_spend_before_a_run_that_nobody_can_confirm(repo, monkeypatch, capsys):

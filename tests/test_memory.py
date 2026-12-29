@@ -637,6 +637,7 @@ def test_what_the_user_takes_over_counts_and_what_they_throw_away_counts_against
 def test_work_that_was_taken_over_on_another_branch_or_waits_on_a_server_is_not_thrown_away(shop, calib, monkeypatch):
     r = do(shop, calib, monkeypatch, "todo")
     sh(shop, "update-ref", f"refs/remotes/origin/{r['branch']}", r["branch"])  # pushed, for a pull request
+    sh(shop, "update-ref", "refs/remotes/origin/pr/7", r["branch"])  # which git has fetched as well
     sh(shop, "branch", "-D", r["branch"])
     assert not Past(scan(shop)).fared and set(offered(shop)[1].values()) >= {f"waits for your review on {r['branch']}"}
     sh(shop, "switch", "-q", "-c", "release")
