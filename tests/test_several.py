@@ -4,6 +4,7 @@ import os
 import re
 import signal
 import sys
+import threading
 import time
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
@@ -13,7 +14,7 @@ import pytest
 import test_clean
 from laststand import Result, Run, build_tasks, scan
 
-from conftest import ctrl_c, full_disk, records, sh, write
+from conftest import ctrl_c, full_disk, records, sh, until, write
 from test_memory import half_done, killed
 from test_parallel import Team
 
@@ -116,8 +117,8 @@ def test_a_scan_that_fails_only_leaves_out_that_repository(tmp_path, capsys, mon
     r = json.loads(out)
     assert code == 0 and [one["repo"] for one in r["repositories"]] == list(map(str, roots[1:]))
     assert r["left_out"] == [{"repo": str(roots[0]), "why": "git check-ignore failed for one"}]
-    assert re.findall(r"^repository \d of \d: (.*)", err, re.M) == list(map(str, roots))
-    assert err.count("\n\nrepository ") == 2
+    names = [f"repository {n} of 3: {root}" for n, root in enumerate(roots, 1)]  # the numbers stay as well
+    assert re.findall(r"^repository .*", err, re.M) == names and err.count("\n\nrepository ") == 2
     assert err.endswith(f"\nnote: without {roots[0]}: git check-ignore failed for one\n")
     bad += ["two", "three"]
     code, out, err = call(capsys, "scan", *roots, "--json")
@@ -937,6 +938,21 @@ def test_a_limit_is_not_forgotten_if_the_run_breaks_off_at_the_same_time(tmp_pat
     assert r["repositories"][1]["stop"].startswith("crashed: OSError: ")
 
 
+def test_a_limit_stands_whatever_ends_after_it(tmp_path, capsys, monkeypatch, turns):
+    """Two sessions are at work, and only one of them has come to it."""
+    roots, first = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))], threading.Lock()
+
+    def work(folder, prompt, live):
+        if first.acquire(blocking=False):
+            live.over = laststand.LIMIT
+        else:
+            assert until(lambda: live.stopped)
+    Team(monkeypatch, size=2, work=work)
+    code, r, _ = ran(capsys, *roots, "-b", "2M", "--only", "todo", "-j", "2")
+    assert code == 1 and [turn.name for turn in turns] == ["one"] and r["stop"] == laststand.LIMIT
+    assert len(r["repositories"][0]["jobs"]) == 2
+
+
 def test_what_a_killed_run_has_left_is_in_a_report_even_if_no_turn_comes(tmp_path, capsys, monkeypatch, turns):
     """It is saved before the first job starts, and only once. After that, nobody would find it."""
     roots, work = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))], laststand.Run.work
@@ -1101,6 +1117,36 @@ def test_a_mistake_of_ours_is_raised_before_the_first_job_as_well(tmp_path, caps
                                                             "spent: 0 tokens of 2.0M tokens (0%)\n")
     assert [(r["exit"], r["stop"]) for r in told] == [(1, "crashed: KeyError: 'ours'")]
     assert [len(records(root)) for root in roots] == [1, 0]
+
+
+def test_whoever_interrupts_a_run_that_begins_ends_all_of_it(tmp_path, capsys, monkeypatch, turns):
+    """Git gives up then, whatever it is doing. That is not what somebody has to know about this repository."""
+    roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))]
+
+    def made(*_, **__):
+        signal.raise_signal(signal.SIGINT)
+        raise RuntimeError("git worktree failed: it took too long")
+    monkeypatch.setattr(laststand.Run, "__init__", made)
+    code, r, err = ran(capsys, *roots, "-b", "2M", "--only", "todo")
+    assert code == r["exit"] == 130 and turns == [] and "it took too long" not in err
+    assert [one["why"] for one in r["left_out"]] == ["its turn has not come: interrupted"] * 2
+
+
+def test_a_mistake_of_ours_after_the_last_job_is_no_good_end(tmp_path, capsys, monkeypatch):
+    roots, told = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))], []
+    over = laststand.Plan.over
+
+    def ended(self, r):
+        over(self, r)
+        if self.root == roots[1]:
+            raise KeyError("ours")
+    monkeypatch.setattr(laststand.Plan, "over", ended)
+    monkeypatch.setattr(laststand, "call_afterwards", lambda command, folder, record, budget: told.append(record))
+    Team(monkeypatch, work=todo)
+    with pytest.raises(KeyError, match="ours"):
+        call(capsys, "run", *roots, "-b", "2M", "--yes", "--only", "todo", "--after-run", "a sign")
+    [r] = told
+    assert [one["exit"] for one in r["repositories"]] == [0, 0] and r["exit"] == 1
 
 
 def test_the_clock_starts_with_the_call_if_nobody_is_asked(tested, capsys, monkeypatch, turns):
