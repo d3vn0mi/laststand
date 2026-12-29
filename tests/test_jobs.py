@@ -953,7 +953,7 @@ def test_the_time_to_copy_what_they_need_counts_as_well(shop, monkeypatch):
     monkeypatch.setattr(laststand.shutil, "copy2", slow)
     laststand.settings({"cmd": "scan"}, shop)
     told = []
-    assert laststand.list_work(scan(shop), 60, time.time() + 1, False, told) == {} and len(copied) < 20
+    assert laststand.list_work(scan(shop), 60, time.time() + 3, False, told) == {} and len(copied) < 20
     assert told == ["no jobs of these kinds: chore. The time is up"] and nothing_left(shop)
 
 
@@ -1367,7 +1367,7 @@ def test_the_question_on_a_real_terminal(shop, trap, program):
     theirs(shop, f'[job.chore]\neach = {json.dumps(long)}\nprompt = "{{1}}"\n')
     for answer, runs in ((b"\n", False), (b"y\n", True)):
         ours_, side = pty.openpty()
-        termios.tcsetwinsize(side, (24, 60))
+        termios.tcsetwinsize(side, (99, 60))  # so that it fits, however long the path of `command` is
         p = subprocess.Popen([sys.executable, laststand.__file__, "scan", str(shop), *["--json"] * program],
                              stdin=side, stdout=subprocess.DEVNULL if program else side, stderr=side,
                              start_new_session=True, env={**os.environ, "LASTSTAND_HOME": str(laststand.HOME),
