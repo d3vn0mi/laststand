@@ -390,11 +390,12 @@ def test_the_folder_that_claude_has_used_can_be_spelt_in_another_way(tmp_path, c
     assert "job" in {what for what, _ in started()}
 
 
-def test_a_login_that_nobody_can_ask_about_pays_for_nothing(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize("auth, late", [("no JSON", None), (PLAN_LOGIN, "--version"), (PLAN_LOGIN, "status")])
+def test_a_login_that_nobody_can_ask_about_pays_for_nothing(tmp_path, capsys, monkeypatch, auth, late):
     shop, folder = a_repo(tmp_path, "shop"), tmp_path / "claude-work"
     folder.mkdir()
     ours(table("work", shop, folder=folder))
-    answer_auth(monkeypatch, "no JSON")
+    answer_auth(monkeypatch, auth, late=late)
     code, out, err = call(capsys, "run", shop, "-b", "2M", "--yes")
     assert (code, out) == (2, "") and err == (
         "error: `claude auth status` gave no usable answer about [login.work], so nobody knows who would pay\n")
