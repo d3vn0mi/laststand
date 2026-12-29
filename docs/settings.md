@@ -174,8 +174,9 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude
 
 In PowerShell, that is `$env:CLAUDE_CONFIG_DIR = "$HOME\.claude-work"; claude`, in a window that you close afterwards.
 
-Your normal login pays for all that no table names, as before. Without a command, laststand shows how much of each is
-used, and which one loses something first. The plan and the question say who pays, and so do the report and the record.
+Your normal login pays for all that no table names, as before: the one that Claude Code has in this terminal. Without a
+command, laststand shows how much of each is used, with the one at the top whose week ends first. The plan and the
+question say who pays, and so do the report and the record.
 
 **A repository has one login, and never another one instead.** If that one has reached its limit, or if nobody is
 logged in there, its repositories are left out, and a note says why. In a run over
@@ -183,13 +184,19 @@ logged in there, its repositories are left out, and a note says why. In a run ov
 of a client that you have named here never goes through your own plan.
 
 - **What is not named goes through the normal login.** laststand points out a folder that is not there, because it may
-  be mistyped. It cannot know about one that you have forgotten.
+  be mistyped. It cannot know about one that you have forgotten, or that a second clone in `~/tmp` has the same code.
 - The closest folder counts. If `~/code` is there for one login, and `~/code/client` for another one, the second one
   pays for the client.
-- A copy made with `git worktree` goes by its own place, and by that of the repository that it comes from. If only one
-  of the two is named, that counts. If they are there for different logins, laststand leaves the copy out.
+- Something of your own is in `~/work`? Then your normal login can have a table as well, with `~/.claude` as its folder.
+- The same code can have several places. A link in `~/work` belongs to `~/work` if you go through it, and to the folder
+  that it leads to. A copy made with `git worktree` also belongs to the place of the repository that it comes from. If
+  only one of these places is named, that counts. If they are there for different logins, laststand leaves it out.
 - A folder inside of a repository cannot have a login of its own, because each session sees all of the repository. Then
-  laststand leaves the repository out and says so.
+  laststand leaves the repository out and says so. Another repository in there can have one, such as a submodule,
+  because no job sees that.
+- **Before the first commit, jobs work right in your folder**, and see all that is in there, also other repositories.
+  So all of it needs the same login.
+- If git cannot say where a copy comes from, because the repository has moved for example, laststand leaves it out.
 - The names can have letters, digits, `-` and `_`. The folders begin with `/`, `~` or a drive letter.
 
 **Only for plans.** With `ANTHROPIC_API_KEY` set, Claude Code bills that API account, whatever folder it is given. The
@@ -198,8 +205,9 @@ so, and you decide. With a login from this table no job starts then, because nob
 such a login has ended, no other sign-in that Claude Code has saved takes its place, such as that of `ant auth login`.
 This needs Claude Code 2.1.286 or later.
 
-**No option turns this off**, not even `--no-config`: who may see your code is not a matter of convenience. And the
-`laststand.toml` of a repository cannot have such a table.
+**No option turns this off**, not even `--no-config`: who may see your code is not a matter of convenience. If
+laststand cannot read your `config.toml`, it does not begin. And the `laststand.toml` of a repository cannot have such a
+table.
 
 This was tried with a Max and a Team plan on Linux. On macOS and Windows, only the tests have run so far. Whether one
 repository may go on with a second plan once the first one is used up is

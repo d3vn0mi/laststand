@@ -446,6 +446,8 @@ def test_a_submodule_can_have_a_login_of_its_own(code, capsys, states):
     ours(table("work", code / "work") + table("me", shop / "lib"))
     of_me = "your Claude pro plan (me)"
     assert (who(capsys, shop), who(capsys, shop / "lib"), who(capsys, copy)) == (TEAM, of_me, of_me)
+    sh(shop / "lib", "sparse-checkout", "init")  # then each checkout has settings of its own
+    assert who(capsys, copy) == of_me
     ours(table("work", code / "work"))
     assert who(capsys, copy) == TEAM
 
@@ -513,6 +515,16 @@ def test_a_git_folder_can_be_a_link(code, capsys, states):
     ours(table("work", code / "work"))
     assert who(capsys, place) == TEAM
     assert who(capsys, place.parent).startswith(f"[login.work] pays for {place}, and that is only a part of ")
+
+
+@pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
+def test_what_is_in_a_folder_is_reached_in_the_same_way(code, capsys, states):
+    notes, link = a_repo(code / "private", "notes"), code / "work" / "plain"
+    sh(notes, "worktree", "add", "-q", str(code / "plain" / "notes"))
+    link.symlink_to(code / "plain", target_is_directory=True)
+    ours(table("work", code / "work"))
+    assert (who(capsys, link), who(capsys, link / "notes")) == (TEAM, TEAM)
+    assert (who(capsys, code / "plain"), who(capsys, code / "plain" / "notes")) == (MAX, MAX)
 
 
 @pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")

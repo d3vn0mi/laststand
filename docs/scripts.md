@@ -142,7 +142,7 @@ If you name several, there is one document about all of them, even if only one i
 
 `plan` adds `mode`, `unit`, `budget`, `reserve`, `may_spend`, `planned`, `deadline`, `seconds`, `paid_by`, `problem`
 and `notes`. `run` adds `paid_by`, `unit`, `budget`, `spent`, `stop` and `exit`. There, they are about all of them
-together. In the document of a single one, `budget` is its part.
+together, and `paid_by` has all that have paid for something. In the document of a single one, `budget` is its part.
 
 ### `status`
 
@@ -152,7 +152,7 @@ together. In the document of a single one, `budget` is its part.
 | `paid_usage` | `true` if Claude Code says that you pay for more once the plan is used up |
 | `windows` | The limits of your plan: `name`, `kind`, `model` if it is only for one, `used` in percent, and `resets` |
 | `next` | The command that fits. Empty if there is a `problem` |
-| `logins` | The same about each of [your other logins](settings.md#several-logins), with its `name` and its `repos` |
+| `logins` | The same about each [login with a name](settings.md#several-logins), with its `name` and its `repos` |
 
 ## When a run is over
 

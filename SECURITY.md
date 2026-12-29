@@ -126,7 +126,8 @@ credits you unless you prefer not to be named.
 - A `laststand.toml` that keeps a run from looking at some files. The plan says so.
 - A secret in a file whose name does not give it away, or in an environment variable that looks like any other.
 - What you pass to Claude Code yourself through `LASTSTAND_CLAUDE_ARGS`.
-- A repository that you have not named for a login. It goes through the normal one.
+- A repository that you have not named for a login, such as a second clone of one that you have. It goes through the
+  normal one.
 - What takes the place of your normal login if that ends during a run. If you have saved a sign-in for an API account,
   such as that of `ant auth login`, Claude Code may go on with it. That cannot happen to a login with a name.
 - A filter (`filter.*`) in the `.git/config` of a repository that somebody handed you as a folder or an archive.
