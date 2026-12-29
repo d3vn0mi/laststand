@@ -8,6 +8,13 @@ settled.
 
 ## [Unreleased]
 
+### Added
+
+- `laststand clean` lists the branches, reports, answers and patches that earlier runs have left behind, asks, and
+  removes them. Work that is in no other branch stays, and so do the files of the last week. With `--all` they go as
+  well, and the question says how many commits are nowhere else.
+  [Cleaning up](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#cleaning-up) has the rules (#4).
+
 ## [0.2.2] - 2026-12-29
 
 ### Changed

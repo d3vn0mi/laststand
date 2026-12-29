@@ -19,6 +19,11 @@ repository with tests needs `--test` or `--no-test` as well, and what a `laststa
 | `2` | No job has started. The last line of stderr that begins with `error: ` says why: a mistake in an option or in a settings file, tests that fail already, a limit that is reached, another run in the same repository |
 | `130` | Somebody has interrupted it |
 
+`laststand clean --yes` [tidies up after old runs](how-it-works.md#cleaning-up). Work that is in no other branch stays,
+unless you add `--all`. It ends with `0` if all that can go is gone, or if there was nothing, and with `2` if it could
+not remove something: a line says what, and why. Without `--yes`, it lists in a script what could go, removes nothing,
+and ends with `2` as well.
+
 ## For programs: `--json`
 
 `status`, `scan`, `plan` and `run` take `--json`. Then there is one JSON document on stdout when all is done, and

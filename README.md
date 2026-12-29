@@ -129,6 +129,7 @@ the two is parked: it stays off the branch, and you get its changes as a patch, 
 | Get a question answered | `laststand run -b 300k --deadline 1h -t "Compare three ways to rate limit our API"` |
 | Get your own change made | `laststand run -b 500k --deadline 1h -w "Port the config loader to TOML"` |
 | Try everything without spending | `laststand run -b 2M --executor mock -y` |
+| Tidy up after old runs | `laststand clean` |
 
 **[Use cases](https://github.com/d3vn0mi/laststand/blob/main/docs/use-cases.md)** goes through six situations, from a limit
 that resets soon to a project without tests, with a real run for each: what it cost, what it brought, and what it got
@@ -358,7 +359,11 @@ read on 2026-12-28.)
 it. laststand makes no network calls of its own and collects nothing.
 
 **How do I undo a run?** Delete its branch: `git branch -D laststand/<timestamp>`. Nothing else in your
-repository has changed. Reports are in `~/.laststand/repos/`.
+repository has changed.
+
+**What is left of old runs?** Their branches, and in `~/.laststand/repos/` their reports and patches. `laststand clean`
+lists all of that, asks, and removes it. Work that is in no other branch stays, and so do the files of the last week,
+unless you add `--all`: see [Cleaning up](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#cleaning-up).
 
 **Does it work with other agents?** Not yet. Only one function knows how to start Claude Code, so an adapter
 is a welcome contribution: please open an issue first.

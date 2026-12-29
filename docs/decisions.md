@@ -214,3 +214,18 @@ that nobody tries out before a release.
 For programs there is `--json`, and all that is written for people can change at any time. It is one document at the
 end, not a line for each event: a script wants to know what has come of a run, and what happens meanwhile is on stderr
 for whoever watches.
+
+## 17. Only what is safe goes by itself (2026-12-29)
+
+`laststand clean` deletes things, so it has to know which. The age of a branch does not say it: work can wait for a
+month, and still be wanted. But git knows [what has become of it](#12-git-says-what-has-become-of-the-work-2026-12-28).
+Once other branches have all of it, no work is lost with this one. By itself, `clean` only takes such branches. So it
+can stand in a script, with `--yes`.
+
+For reports, answers and patches there is no such trace. Nobody can tell whether you have read a file, not even after
+you have merged the branch: a patch in there is work that did not land. If they stayed for good, everybody would get
+used to `--all`, and that also takes work that waits. So they stay for a week, and the list says so.
+
+A branch that you have gone on with is yours, and not even `--all` takes it. The price is that some things stay which
+you do not need any more: if you have squashed the work and changed the same file, nobody can tell that it is in there.
+One `git branch -D` settles that.

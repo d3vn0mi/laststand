@@ -90,6 +90,8 @@ credits you unless you prefer not to be named.
   prompt, each line marked as theirs. None of them edits files if that model has read lines of a command for jobs that
   only read: an issue tracker, for example, lists what strangers have written.
 - Edits land on a separate branch. Nothing is merged or pushed.
+- `laststand clean` only removes branches of the repository, and files in its folder in `~/.laststand`, with names that
+  runs give. It follows no link, and a branch only goes if it still ends where it did when you were asked.
 
 ## What counts as a vulnerability
 
@@ -97,6 +99,7 @@ credits you unless you prefer not to be named.
   through a command that you have named or agreed to. Code that a model has written may only run through the tests.
 - A command, a goal or a job of a repository that counts before you have agreed, or that is not what you were shown.
 - A run that changes your files, index, stash, hooks, settings or an existing branch.
+- A `laststand clean` that removes what its list did not name, or work that is nowhere else without saying so.
 - A job that reads or writes outside its working folder, or reads a file that is denied by name.
 - A job that runs although the plan did not show it, or whose prompt differs from the one shown.
 - Work that lands although it has changed a file that is off limits (`exclude`).
