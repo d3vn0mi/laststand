@@ -8,6 +8,11 @@ settled.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-29
+
+Please update if a repository of yours has files with secrets in it, such as an SSH key or an `.npmrc`. 0.2.0 only keeps
+`.env*`, `*.pem` and `*.key` from the models.
+
 ### Added
 
 - [Use cases](https://github.com/d3vn0mi/laststand/blob/main/docs/use-cases.md): six situations, with a real run
