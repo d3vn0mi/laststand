@@ -12,9 +12,9 @@ what it got wrong.
 | [The same chore waits in many files](#the-same-chore-waits-in-many-files) | a kind of job of your own | 43 type errors gone | $0.03 |
 | [Nobody may touch the code yet](#nobody-may-touch-the-code-yet) | `--max-commits 0 -t "..."` | 4 reports, which need checking | $0.10 |
 
-The sample projects are small, and we planted the bugs, to be able to count how many are found.
-[How these runs were made](#how-these-runs-were-made) says more. Costs are at API list prices. A Claude plan is not
-billed for them: they [count towards its limit](../README.md#who-pays).
+The sample projects are small, and we planted the bugs, to be able to count how many are found. One more run was on
+[a real project](#and-in-a-real-project). [How these runs were made](#how-these-runs-were-made) says more. Costs are
+at API list prices. A Claude plan is not billed for them: they [count towards its limit](../README.md#who-pays).
 
 ## The limit resets soon, and a lot is left
 
@@ -173,6 +173,47 @@ It brought the answer and three more reports, in 2 minutes and 13 seconds. Then 
 
 So take a report for a list of places to look at, not for a list of mistakes.
 
+## And in a real project?
+
+The projects above are small, and we planted their bugs. So we also ran laststand on one that nobody had made for this
+page: a generator of event logs, for people who train to find attacks in them. It has 17,000 lines of Python, half of
+them tests, and a CI workflow. It is not public, so you have to take our word for the numbers.
+
+```sh
+laststand run -b '$1' --deadline 30m
+```
+
+That took 8 minutes and 59 cents, for 17 jobs. There were 778 tests before and 1,040 after. All of them pass, and so
+do the other steps of the project's own CI. Only its Docker image we did not build.
+
+**The new tests are worth having.** They are for five modules without a test file of that name. We broke 102 places in
+these modules, one at a time. The old tests notice 55 of them. The new ones alone notice 96.
+
+**Two bugs are gone, and half of a third.** We tried each of them before and after:
+
+- One command printed the same data in another order each time, although it got the same `--seed`.
+- A trial run ended in a traceback if it was for a phase that does not exist.
+- Detection rules for new processes left out one of the two kinds of events that tell about them. They see it now. But
+  this kind has another name for the path of a program, so rules that ask for the path still miss it. The new test did
+  not notice, because it uses an event that does not exist like that.
+
+**There is more in the reports.** The review of the latest commits calls three of its findings serious. We tried all
+three, and all three are true.
+
+**What it got wrong.**
+
+- More than half of the money, 31 cents, went to a job of which nothing landed: a bug hunt by Opus, which reached its
+  cost cap. Its work is a patch next to the report. We applied it, and all tests pass. Twelve of its new tests fail
+  without its changes. One shows that a rule took `notmshta.exe` for `mshta.exe`.
+- The new README corrects an example that had no effect. But it also leaves out a table of all event IDs, and the
+  badge with the author's name. It counts as unverified, since no test looks at it.
+- "Review last 10 commits" only saw two of them, because one is so long that the rest did not fit into the prompt.
+  laststand did not tell the model. It noticed by itself, and says so in its report.
+
+**The last job noticed the README.** It is the review of the run, and has a verdict on each of the ten commits: keep
+eight, look at one, and drop the README, since it "silently removes content". It also wants a warning about a bug
+back. But that bug is fixed, so there the README was right.
+
 ## Taking over the work
 
 A run never merges anything. It names its branch at the end, and the rest is ordinary git:
@@ -203,10 +244,14 @@ The theatre and the rooms were written for this page, with seven bugs in each. A
 code and its comments, but laststand was not told that there are any. We counted what was found, ran the tests, the
 examples and mypy ourselves, and read what the jobs had changed.
 
-There were nine runs with 57 jobs, for $0.88 in all. This page shows seven of them. The other two were a first try at
-the type hints with a longer command, in which one job was parked because another one had changed the same file, and a
-second start that finished it.
+There were nine runs with 57 jobs on these samples and on laststand itself, for $0.88 in all. This page shows seven of
+them. The other two were a first try at the type hints with a longer command, in which one job was parked because
+another one had changed the same file, and a second start that finished it.
 
-Your project is larger than these, and nobody has planted anything in it. `laststand scan` says what there is to do in
-it, for nothing. Then begin with five cents, and [see what they bring](../README.md#quick-start). If you then have a
-case of your own, [tell us about it](https://github.com/d3vn0mi/laststand/discussions), above all if it went wrong.
+The run on the real project was one more, with laststand 0.2.1. It worked on a copy. One job went to Opus 5.6, and 16
+went to Haiku 5.5.
+
+Your project is probably larger than the samples, and nobody has planted anything in it. `laststand scan` says what
+there is to do in it, for nothing. Then begin with five cents, and [see what they bring](../README.md#quick-start). If
+you then have a case of your own, [tell us about it](https://github.com/d3vn0mi/laststand/discussions), above all if
+it went wrong.
