@@ -11,8 +11,8 @@ authors:
   - alias: d3vn0mi
     website: "https://github.com/d3vn0mi"
 license: MIT
-version: 0.1.2
-date-released: "2026-12-28"
+version: 0.2.0
+date-released: "2026-12-29"
 repository-code: "https://github.com/d3vn0mi/laststand"
 url: "https://github.com/d3vn0mi/laststand"
 keywords:

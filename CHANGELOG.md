@@ -10,7 +10,29 @@ settled.
 
 ### Added
 
+- [Use cases](https://github.com/d3vn0mi/laststand/blob/main/docs/use-cases.md): six situations, with a real run
+  for each, and what it got wrong.
 - Scans include Dart source files by default and recognise matching `*_test.dart` files.
+
+### Fixed
+
+- Rust source files with `#[cfg(test)]` inline tests count as tested, and get no new test-writing job (#1).
+
+### Security
+
+- More kinds of [files that usually hold secrets](https://github.com/d3vn0mi/laststand/blob/main/SECURITY.md#what-it-does-about-it)
+  are kept from the models: SSH keys, key stores, `.netrc`, `.npmrc`, `.pypirc`, Terraform state and others.
+
+## [0.2.0] - 2026-12-29
+
+A run you can walk away from: several jobs work at a time, only what passes your tests lands, nothing is bought twice,
+and a settings file can describe jobs of your own.
+
+Two commands that worked with 0.1 need one more option. Burn mode needs `--deadline`, and `run --yes` needs `--test` or
+`--no-test` in a repository with tests. Both are explained under *Changed*.
+
+### Added
+
 - **Your tests decide what lands.** laststand finds the command that runs them, for make, npm, pnpm, Yarn, Bun, pytest,
   unittest, Django, Go, Cargo, Maven, Gradle, sbt, Swift, .NET, Composer, PHPUnit, RSpec and Rake. The plan names it.
   `--test` names another one, and `--no-test` goes without. Before the first job, the tests have to pass on your last

@@ -23,7 +23,7 @@ commit per job, and a report.
   on a branch of their own. They have no shell, and nothing is merged or pushed.
 - **Your tests decide what lands.** laststand finds the command that runs them. Work that breaks them is set aside.
 
-**Status:** 0.1. It works on one repository at a time, and work that passes your tests can still be wrong, so
+**Status:** 0.2. It works on one repository at a time, and work that passes your tests can still be wrong, so
 read it before you merge. The [roadmap](https://github.com/d3vn0mi/laststand/blob/main/ROADMAP.md) says what comes
 next. On GitHub, this page describes the `main` branch, which can be ahead of the last release: see the
 [changelog](https://github.com/d3vn0mi/laststand/blob/main/CHANGELOG.md).
@@ -35,6 +35,7 @@ next. On GitHub, this page describes the `main` branch, which can be ahead of th
 
 [Install](#install) ·
 [Quick start](#quick-start) ·
+[Use cases](https://github.com/d3vn0mi/laststand/blob/main/docs/use-cases.md) ·
 [Options](#options) ·
 [How it decides](#how-it-decides) ·
 [Safety](#safety) ·
@@ -129,6 +130,10 @@ the two is parked: it stays off the branch, and you get its changes as a patch, 
 | Get your own change made | `laststand run -b 500k --deadline 1h -w "Port the config loader to TOML"` |
 | Try everything without spending | `laststand run -b 2M --executor mock -y` |
 
+**[Use cases](https://github.com/d3vn0mi/laststand/blob/main/docs/use-cases.md)** goes through six situations, from a limit
+that resets soon to a project without tests, with a real run for each: what it cost, what it brought, and what it got
+wrong.
+
 You can run it again whenever there is something left to use up. It does not buy the same twice: what it has done is not
 offered again before the code has changed, nor while its work waits for your review. And it learns from you. Kinds of
 jobs whose work you merge are worth more next time, and those whose work you throw away are worth less.
@@ -203,6 +208,7 @@ about JSON.
 1. **Scan.** It reads the repository on your machine, without a model: file sizes, how often files
    change, TODO markers, source files without tests, a missing README or CI, dependency manifests.
    For example, `cart_test.dart` tells the scan that `cart.dart` already has a test.
+   Rust files with a `#[cfg(test)]` attribute count as tested.
 2. **Build jobs.** Write tests, resolve TODOs, hunt bugs, simplify, write the README or a CI workflow,
    audit security and dependencies, review recent changes, map the architecture, and what you have added yourself.
    What earlier runs have done is left out.
@@ -232,8 +238,10 @@ Jobs run unattended, so what they can reach is limited:
   commands, not even your tests: laststand does that, if you say so.
 - **Nothing outside its copy of the repository.** Reads and writes elsewhere are refused, and so are
   changes to `.git` and `.claude`.
-- **No secret files.** `.env*`, `*.pem` and `*.key` are never read, nor included in the diff that a review
-  job gets. This goes by name: a password in `settings.py` is as readable as the rest of that file.
+- **No secret files.**
+  [Files that usually hold secrets](https://github.com/d3vn0mi/laststand/blob/main/SECURITY.md#what-it-does-about-it),
+  such as `.env*`, `*.pem`, `id_rsa` and `.npmrc`, are never read, nor included in the diff that a review job gets.
+  This goes by name: a password in `settings.py` is as readable as the rest of that file.
 - **Nothing of the repository's own runs.** Its Claude Code hooks, plugins and MCP servers are not
   started, and neither are its git hooks and the diff tools that its git settings name.
 

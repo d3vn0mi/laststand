@@ -44,7 +44,10 @@ credits you unless you prefer not to be named.
 - That folder is a git worktree outside your checkout, with committed files only. A link in the repository leads
   neither a job nor the clean-up after it out of there. Reports, patches and records are kept outside the
   repository too, where neither a repository nor a job can plant or change them.
-- `.env*`, `*.pem` and `*.key` files are denied to those tools and left out of the diff that a review job gets.
+- Files that usually hold secrets are denied to those tools and left out of the diff that a review job gets: `.env*`,
+  `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.kdbx`, `*.ppk`, `id_rsa*`, `id_dsa*`, `id_ecdsa*`,
+  `id_ed25519*`, `.ssh`, `.aws`, `.netrc`, `_netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.htpasswd`, `.git-credentials`,
+  `*.tfstate*`, `*.tfvars*`.
 - Prompts go to Claude Code on standard input, never as arguments.
 - The command that runs the tests is the one that you name, with `--test` or in your own settings, or that of a
   repository once you have agreed to it, or one of a fixed list, chosen by the files in the repository. None of the

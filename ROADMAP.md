@@ -3,9 +3,10 @@
 What comes next, what waits, and what is not planned. Dates are not promised. An item is done when the
 sentence after it is true. What is done already is in the [changelog](CHANGELOG.md).
 
-## 0.2: a run you can walk away from
+## After 0.2
 
-All of it is done. It is in the [changelog](CHANGELOG.md) under *Unreleased*, and on the `main` branch.
+Nothing is promised yet for the next version. What gets built first depends on what people miss, so
+[say so](https://github.com/d3vn0mi/laststand/issues/new/choose).
 
 ## Noted for later
 
