@@ -9,6 +9,7 @@ import pytest
 
 import laststand
 from conftest import (
+    NORMAL,
     QUIET,
     REAL_CLAUDE_CLI,
     make_files,
@@ -174,7 +175,7 @@ def test_the_repository_has_no_say_in_who_pays(monkeypatch, repo):
     monkeypatch.chdir(repo)
     monkeypatch.setattr(laststand, "claude_command",
                         lambda: [sys.executable, "-c", "import os; print(os.getcwd())"])
-    assert Path(REAL_CLAUDE_CLI([]).stdout.strip()).resolve() == Path.home().resolve()
+    assert Path(REAL_CLAUDE_CLI([], NORMAL).stdout.strip()).resolve() == Path.home().resolve()
 
 
 def test_a_small_repository_cannot_fill_the_memory_with_its_diff(repo):

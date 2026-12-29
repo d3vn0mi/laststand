@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import laststand
-from conftest import KEY_LOGIN, PLAN_LOGIN, REAL_CLAUDE_CLI, answer_auth, gone, records, until, writer_stub
+from conftest import KEY_LOGIN, NORMAL, PLAN_LOGIN, REAL_CLAUDE_CLI, answer_auth, gone, records, until, writer_stub
 
 NOW = datetime(2026, 5, 6, 12, 0)  # a Wednesday, by the clock of whoever runs the tests
 PLAN = "your Claude max plan"
@@ -256,7 +256,7 @@ ROW = window()
 def test_what_cannot_be_read_is_left_out(monkeypatch, text, names):
     """They say that its shape may change. No run may fail for that."""
     answer_auth(monkeypatch, PLAN_LOGIN, usage=text)
-    windows, paid = laststand.usage(PLAN)
+    windows, paid = laststand.usage(PLAN, NORMAL)
     assert [w.name for w in windows] == names and paid is False
 
 
@@ -296,10 +296,10 @@ def test_a_program_gets_the_windows_as_well(used, capsys):
 
 @pytest.mark.parametrize("problem", [OSError("no"), laststand.subprocess.TimeoutExpired("claude", 60)])
 def test_a_question_that_nobody_answers(monkeypatch, problem):
-    def cli(args, timeout):
+    def cli(*_, **__):
         raise problem
     monkeypatch.setattr(laststand, "claude_cli", cli)
-    assert laststand.usage(PLAN) == ([], False)
+    assert laststand.usage(PLAN, NORMAL) == ([], False)
 
 
 def test_the_question_is_as_isolated_as_a_job(monkeypatch):
@@ -310,12 +310,12 @@ def test_the_question_is_as_isolated_as_a_job(monkeypatch):
         asked.append((args, more))
         raise OSError
     monkeypatch.setattr(laststand, "claude_cli", cli)
-    assert laststand.usage(PLAN) == ([], False)
-    assert laststand.usage("an API account, billed per token (key from x)") == ([], False)
+    assert laststand.usage(PLAN, NORMAL) == ([], False)
+    assert laststand.usage("an API account, billed per token (key from x)", NORMAL) == ([], False)
     # Word for word what the real one was asked when it answered with a report, and for nothing
     assert asked == [(([
         "-p", "/usage", "--output-format", "stream-json", "--verbose", "--restricted", "--strict-mcp-config",
-        "--no-session-persistence", "--tools", "", "--max-budget-usd", "0.0001"],), {"timeout": 60})]
+        "--no-session-persistence", "--tools", "", "--max-budget-usd", "0.0001"], NORMAL), {"timeout": 60})]
 
 
 LAUNCHER = """
@@ -334,7 +334,7 @@ def launcher(monkeypatch, tmp_path):
     pid = tmp_path / "pid"
     script = LAUNCHER.format(said=report(window(percent=100)), pid=str(pid))
     monkeypatch.setattr(laststand, "claude_command", lambda: [sys.executable, "-c", script])
-    monkeypatch.setattr(laststand, "claude_cli", lambda args, timeout: REAL_CLAUDE_CLI(args, 3))
+    monkeypatch.setattr(laststand, "claude_cli", lambda args, login, timeout: REAL_CLAUDE_CLI(args, login, 3))
 
     def ended():
         return laststand.WINDOWS or until(lambda: gone(int(pid.read_text())))
@@ -344,7 +344,7 @@ def launcher(monkeypatch, tmp_path):
 
 def test_an_answer_counts_even_if_the_program_does_not_end(launcher):
     began = time.monotonic()
-    [w], _ = laststand.usage(PLAN)
+    [w], _ = laststand.usage(PLAN, NORMAL)
     assert w.used == 100 and time.monotonic() - began < 30 and launcher()
 
 
@@ -356,7 +356,7 @@ def test_whoever_interrupts_the_question_leaves_nothing_running(launcher, capsys
         os.kill(os.getpid(), signal.SIGINT)
     threading.Thread(target=ctrl_c).start()
     with pytest.raises(KeyboardInterrupt), laststand.stoppable():
-        REAL_CLAUDE_CLI(["-p", "/usage"], 60)
+        REAL_CLAUDE_CLI(["-p", "/usage"], NORMAL, 60)
     assert launcher()
 
 
@@ -406,7 +406,7 @@ def test_what_is_enough_to_begin(used, capsys, repo, sessions, options, settings
 
 def test_a_plan_says_what_is_still_missing(used, capsys, repo, monkeypatch):
     """It does not ask how much is used: that takes a few seconds."""
-    monkeypatch.setattr(laststand, "usage", lambda payer: pytest.fail("nobody has to know"))
+    monkeypatch.setattr(laststand, "usage", lambda *_: pytest.fail("nobody has to know"))
     note = "note: mode burn spends all it can. To run this, add --deadline: until when\n"
     out = said(capsys, "plan", repo, "-b", "2M")[1]
     assert note in out and f"\npaid by: {PLAN}\ntokens count " in out  # and it does not say that nobody knows

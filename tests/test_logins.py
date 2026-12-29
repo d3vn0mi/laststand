@@ -1,11 +1,13 @@
 """Several logins of Claude Code, and which one pays for which repository. What the user has named for one of them must
 never go through another one."""
+import json
 import os
+import sys
 
 import laststand
 import pytest
 
-from conftest import sh, write
+from conftest import NORMAL, REAL_CLAUDE_CLI, REAL_RUN_CLAUDE, answer_auth, sh, write
 from test_several import a_repo, call
 from test_settings import ours, theirs
 
@@ -26,7 +28,7 @@ def pays(root, **typed):
 
 def test_without_a_table_there_is_only_the_normal_login(repo):
     assert pays(repo) == "" and [login.name for login in laststand.own_logins()] == [""]
-    assert laststand.own_logins()[0].env == {}
+    assert laststand.own_logins() == [NORMAL] and NORMAL.environment() == os.environ
 
 
 def test_a_login_has_a_folder_that_claude_code_keeps_it_in(repo, monkeypatch, tmp_path):
@@ -34,7 +36,8 @@ def test_a_login_has_a_folder_that_claude_code_keeps_it_in(repo, monkeypatch, tm
         self).startswith("~") else self)
     ours(table("work", "~/code", repo))
     normal, work = laststand.own_logins()
-    assert (work.name, work.env) == ("work", {"CLAUDE_CONFIG_DIR": str(tmp_path / ".claude-work")})
+    assert (normal, work.name, work.folder) == (NORMAL, "work", tmp_path / ".claude-work")
+    assert work.environment() == {**os.environ, "CLAUDE_CONFIG_DIR": str(work.folder)}
     assert work.repos == (tmp_path / "code", repo) and pays(repo) == "work"
 
 
@@ -220,3 +223,119 @@ def test_folders_without_a_number_are_told_by_their_names(tmp_path, monkeypatch)
         return os.stat_result(found)
     monkeypatch.setattr(os, "stat", numberless)
     assert laststand.same_folder(one, tmp_path / "two" / ".." / "one") and not laststand.same_folder(one, two)
+
+
+# ----------------------------------------------------------------- how claude is started
+
+STAND_IN = '''\
+"""In the place of the `claude` CLI: writes down what it was started for, and with which login."""
+import json, os, sys
+
+args, folder = sys.argv[1:], os.environ.get("CLAUDE_CONFIG_DIR")
+prompt = "" if args[0] != "-p" or args[1] == "/usage" else sys.stdin.read()
+what = args[0] if args[0] != "-p" else args[1] if not prompt else "scoring" if "planning oracle" in prompt else "job"
+with open(os.environ["STARTED"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps([what, folder, os.getcwd()]) + "\\n")
+who = {"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "team" if folder else "max"}
+who.update(json.loads(os.environ.get("WHO", "{}")))
+answers = {"--version": "2.1.358 (Claude Code)", "auth": json.dumps(who), "/usage": "{}"}
+print(answers.get(what) or json.dumps({
+    "type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.01, "usage": {},
+    "modelUsage": {"claude-opus-5-6": {"inputTokens": 100, "outputTokens": 100}},
+    "result": '{"scores": {}}' if what == "scoring" else "Nothing found."}))
+'''
+
+
+@pytest.fixture
+def started(monkeypatch, tmp_path):
+    """Let laststand start that. Returns what it has been started for since the last time, as (what, folder) pairs."""
+    program, log = tmp_path / "claude.py", tmp_path / "started.jsonl"
+    program.write_text(STAND_IN, encoding="utf-8")
+    monkeypatch.setenv("STARTED", str(log))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setattr(laststand, "claude_command", lambda: [sys.executable, str(program)])
+    monkeypatch.setattr(laststand, "claude_cli", REAL_CLAUDE_CLI)
+    monkeypatch.setattr(laststand, "run_claude", REAL_RUN_CLAUDE)
+
+    def since():
+        lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        log.unlink(missing_ok=True)
+        return [tuple(json.loads(line)[:2]) for line in lines]
+    return since
+
+
+ALL_FIVE = {"--version", "auth", "/usage", "scoring", "job"}
+
+
+def test_each_call_of_claude_gets_the_login_of_the_repository(tmp_path, capsys, started):
+    shop, folder = a_repo(tmp_path, "shop"), tmp_path / "claude-work"
+    folder.mkdir()
+    ours(table("work", shop, folder=folder))
+    code, out, _ = call(capsys, "run", shop, "-b", "2M", "--yes", "--smart", "--only", "bughunt")
+    calls = started()
+    assert code == 0 and "paid by: your Claude team plan (work)\n" in out
+    assert {what for what, _ in calls} == ALL_FIVE and {login for _, login in calls} == {str(folder)}
+
+
+@pytest.mark.parametrize("own", [None, "somewhere"])
+def test_the_normal_login_is_what_it_always_was(tmp_path, capsys, monkeypatch, started, own):
+    """Also if somebody has named another folder for all that this terminal starts."""
+    if own:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", own)
+    shop, other = a_repo(tmp_path, "shop"), a_repo(tmp_path, "other")
+    ours(table("work", other))
+    code, out, _ = call(capsys, "run", shop, "-b", "2M", "--yes", "--smart", "--only", "bughunt")
+    calls = started()
+    assert code == 0 and "paid by: your Claude " in out and "(work)" not in out
+    assert {what for what, _ in calls} == ALL_FIVE and {login for _, login in calls} == {own}
+
+
+def test_nobody_is_asked_about_a_folder_that_is_not_there(tmp_path, capsys, started):
+    """`claude` would make it."""
+    shop, folder = a_repo(tmp_path, "shop"), tmp_path / "claude-work"
+    ours(table("work", shop, folder=folder))
+    said = f"nobody is logged in for [login.work]. To do so, run `claude` once with CLAUDE_CONFIG_DIR={folder}"
+    code, out, err = call(capsys, "run", shop, "-b", "2M", "--yes")
+    assert (code, out, err) == (2, "", f"error: {said}\n") and started() == [] and not folder.exists()
+    code, out, _ = call(capsys, "plan", shop, "-b", "2M")
+    assert code == 0 and said in out  # a plan is possible all the same
+
+
+@pytest.mark.parametrize("who, said", [
+    ({"loggedIn": False}, "nobody is logged in for [login.work]. To do so, run `claude` once with CLAUDE_CONFIG_DIR="),
+    ({"authMethod": "api_key", "apiKeySource": "ANTHROPIC_API_KEY"}, "the key from ANTHROPIC_API_KEY would pay"),
+    ({"authMethod": "api_key", "apiKeySource": "/login managed key"}, "the key from /login managed key would pay"),
+    ({"authMethod": "api_key"}, "an API key would pay"),
+    ({"authMethod": "third_party", "apiProvider": "bedrock"}, "your bedrock account would pay"),
+    ({"authMethod": "oauth_token"}, "the token in your environment would pay"),
+    ({"authMethod": None}, "the token in your environment would pay"),
+    ({"configDirectory": "/somewhere/else"}, "`claude` uses /somewhere/else here, and not the folder of [login.work]"),
+])
+def test_a_login_with_a_name_has_to_be_that_of_a_plan(tmp_path, capsys, monkeypatch, started, who, said):
+    """Or the money of somebody else would pay for code that this login is named for."""
+    shop, folder = a_repo(tmp_path, "shop"), tmp_path / "claude-work"
+    folder.mkdir()
+    ours(table("work", shop, folder=folder))
+    monkeypatch.setenv("WHO", json.dumps(who))
+    code, out, err = call(capsys, "run", shop, "-b", "2M", "--yes")
+    assert (code, out) == (2, "") and err.startswith(f"error: {said}") and err.count("\n") == 1
+    assert not {"job", "scoring"} & {what for what, _ in started()}
+
+
+def test_the_folder_that_claude_has_used_can_be_spelt_in_another_way(tmp_path, capsys, monkeypatch, started):
+    shop, folder = a_repo(tmp_path, "shop"), tmp_path / "claude-work"
+    folder.mkdir()
+    ours(table("work", shop, folder=folder))
+    monkeypatch.setenv("WHO", json.dumps({"configDirectory": f"{shop}/../claude-work"}))
+    assert call(capsys, "run", shop, "-b", "2M", "--yes", "--only", "bughunt")[0] == 0
+    assert "job" in {what for what, _ in started()}
+
+
+def test_a_login_that_nobody_can_ask_about_pays_for_nothing(tmp_path, capsys, monkeypatch):
+    shop, folder = a_repo(tmp_path, "shop"), tmp_path / "claude-work"
+    folder.mkdir()
+    ours(table("work", shop, folder=folder))
+    answer_auth(monkeypatch, "no JSON")
+    code, out, err = call(capsys, "run", shop, "-b", "2M", "--yes")
+    assert (code, out) == (2, "") and err == (
+        "error: `claude auth status` gave no usable answer about [login.work], so nobody knows who would pay\n")

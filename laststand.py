@@ -1991,15 +1991,15 @@ def claude_command() -> list:
     return [exe]
 
 
-def claude_cli(args: list, timeout: float = 30) -> subprocess.CompletedProcess:
+def claude_cli(args: list, login: Login, timeout: float = 30) -> subprocess.CompletedProcess:
     """Ask the CLI something that costs nothing. Not from inside the repository, whose settings it would read. If the
     time is up, the error has what it has said by then."""
     with scratch_file() as out:  # a pipe would stay open for as long as anything runs that it has started
         def said() -> str:
             out.seek(0)
             return out.read().decode("utf-8", errors="replace")
-        p = subprocess.Popen([*claude_command(), *args], cwd=Path.home(), stdin=subprocess.DEVNULL, stdout=out,
-                             stderr=subprocess.DEVNULL, **OWN_GROUP)
+        p = subprocess.Popen([*claude_command(), *args], cwd=Path.home(), env=login.environment(),
+                             stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL, **OWN_GROUP)
         try:
             p.wait(timeout)
         except subprocess.TimeoutExpired as e:
@@ -2016,31 +2016,46 @@ def claude_cli(args: list, timeout: float = 30) -> subprocess.CompletedProcess:
 PER_TOKEN = "billed per token"  # what preflight() says about an account that has no limits which reset
 
 
-def preflight() -> tuple[str, str]:
+def preflight(login: Login) -> tuple[str, str]:
     """(who pays for the jobs, why no job could start). Asks the CLI two free questions.
     The answer also names the user and their organization: never print it whole."""
+    nobody, table = "claude is not logged in: run `claude` once to log in", f"[login.{login.name}]"
+    if login.name:
+        nobody = (f"nobody is logged in for {table}. To do so, run `claude` once with "
+                  f"CLAUDE_CONFIG_DIR={login.folder}")
+        if not login.folder.is_dir():  # `claude` would make it
+            return "", nobody
     try:
-        version = claude_cli(["--version"]).stdout
-        auth = json.loads(claude_cli(["auth", "status"]).stdout)
-        method = auth.get("authMethod")
+        version = claude_cli(["--version"], login).stdout
+        auth = json.loads(claude_cli(["auth", "status"], login).stdout)
+        method, used = auth.get("authMethod"), Path(auth.get("configDirectory") or login.folder or "")
     except FileNotFoundError as e:
         return "", str(e)
-    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired):
+        if login.name:
+            return "", f"`claude auth status` gave no usable answer about {table}, so nobody knows who would pay"
         return "unknown (`claude auth status` gave no usable answer)", ""
     found = tuple(int(n) for n in re.findall(r"\d+", version)[:3])
     if found < MIN_CLAUDE:
         return "", (f"Claude Code {'.'.join(map(str, MIN_CLAUDE))} or later is needed, "
                     f"this is {'.'.join(map(str, found)) or 'unknown'}: run `claude update`")
+    if login.name and not same_folder(used, login.folder):  # it is a script that decides about the folder itself
+        return "", f"`claude` uses {used} here, and not the folder of {table}"
     if not auth.get("loggedIn"):
-        return "", "claude is not logged in: run `claude` once to log in"
+        return "", nobody
     if method == "claude.ai":
-        return f"your Claude {auth.get('subscriptionType') or ''} plan".replace("  ", " "), ""
+        plan = f"your Claude {auth.get('subscriptionType') or ''} plan".replace("  ", " ")
+        return plan + f" ({login.name})" * bool(login.name), ""
+    source, provider = auth.get("apiKeySource"), auth.get("apiProvider")
+    if login.name:  # whatever that is, it comes before the login, or stands in its place
+        instead = {"api_key": f"the key from {source}" if source else "an API key",
+                   "third_party": f"your {provider} account"}.get(method, "the token in your environment")
+        return "", f"{instead} would pay, and not a plan. [login.NAME] is only for plans"
     if method == "api_key":
-        source = auth.get("apiKeySource") or "an API key"
-        return (f"an API account, {PER_TOKEN} (key from {source}). Your Claude plan is not used; "
+        return (f"an API account, {PER_TOKEN} (key from {source or 'an API key'}). Your Claude plan is not used; "
                 f"to use it, unset the key"), ""
     if method == "third_party":
-        return f"your {auth.get('apiProvider')} account, {PER_TOKEN}. Your Claude plan is not used", ""
+        return f"your {provider} account, {PER_TOKEN}. Your Claude plan is not used", ""
     return "the account behind the token in your environment", ""
 
 
@@ -2110,7 +2125,7 @@ def read_window(row: dict) -> Window:
     return Window(kind, one_line(name + (f" ({about})" if about else "")), used, resets, model)
 
 
-def usage(payer: str) -> tuple[list, bool]:
+def usage(payer: str, login: Login) -> tuple[list, bool]:
     """The windows of the plan that pays, and whether Claude goes on beyond them, for money. ([], False) if there are
     none, or if Claude Code does not say. This asks it for what its /usage screen shows. That costs nothing, and takes
     a few seconds."""
@@ -2119,7 +2134,7 @@ def usage(payer: str) -> tuple[list, bool]:
         return windows, paid
     try:  # All versions from MIN_CLAUDE on answer this by themselves. One that took it for a prompt would stop at once
         said = claude_cli(["-p", "/usage", "--output-format", "stream-json", "--verbose", *ALONE, "--tools", "",
-                           "--max-budget-usd", "0.0001"], timeout=60).stdout
+                           "--max-budget-usd", "0.0001"], login, timeout=60).stdout
     except subprocess.TimeoutExpired as e:  # it can have answered all the same
         said = e.output or ""
     except OSError:
@@ -2172,18 +2187,17 @@ class Login:
     folder: Path | None = None
     repos: tuple = ()
 
-    @property
-    def env(self) -> dict:
-        """What tells Claude Code which login to use."""
-        return {"CLAUDE_CONFIG_DIR": str(self.folder)} if self.folder else {}
+    def environment(self) -> dict:
+        """The variables for a `claude` that is to use this login."""
+        return os.environ | ({"CLAUDE_CONFIG_DIR": str(self.folder)} if self.folder else {})
 
     @functools.cached_property
     def who(self) -> tuple[str, str]:
-        return preflight()
+        return preflight(self)
 
     @functools.cached_property
     def windows(self) -> tuple[list, bool]:
-        return usage(self.who[0])
+        return usage(self.who[0], self)
 
 
 def same_folder(one: Path, other: Path) -> bool:
@@ -2230,11 +2244,12 @@ class NoStart(RuntimeError):
 
 def status() -> dict:
     """Who pays, how much of the plan is used, and what fits that."""
-    payer, problem = preflight()
+    login = Login()
+    payer, problem = login.who
     if problem:
         raise RuntimeError(problem)
     say(f"paid by: {payer}")
-    windows, paid = usage(payer)
+    windows, paid = login.windows
     for line in how_full(windows, paid, payer):
         say(line)
     limits, now, end = shared(windows), time.time(), time_to_burn(windows)
@@ -2270,7 +2285,7 @@ def extra_args() -> list:
 
 
 def run_claude(prompt: str, cwd, model: str, write: bool, max_usd: float, timeout: float,
-               tools: str | None = None, live: Live | None = None) -> Result:
+               tools: str | None = None, live: Live | None = None, *, login: Login) -> Result:
     """Run one isolated session, and follow it. It ends by itself, after `timeout` seconds, or at a cap:
     after each response the CLI checks `max_usd`, and `live` its own cap in tokens."""
     if tools is None:
@@ -2285,9 +2300,9 @@ def run_claude(prompt: str, cwd, model: str, write: bool, max_usd: float, timeou
     watchdog = threading.Timer(max(1.0, timeout), live.stop, [f"timeout after {timeout:.0f} s"])
     try:
         with scratch_file() as log:
-            with subprocess.Popen([*claude_command(), *args], cwd=str(cwd), stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, stderr=log, encoding="utf-8", errors="replace",
-                                  **OWN_GROUP) as p:
+            with subprocess.Popen([*claude_command(), *args], cwd=str(cwd), env=login.environment(),
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, encoding="utf-8",
+                                  errors="replace", **OWN_GROUP) as p:
                 live.attach(p)
                 watchdog.start()
                 # The prompt goes in on stdin: no argv length limit, and text that looks like
@@ -2335,7 +2350,7 @@ def run_mock(task: Task, opt: Option, share: float) -> Result:
 # ----------------------------------------------------------------- LLM oracle (--smart)
 
 def smart_score(s: RepoScan, tasks: list, goal: str, budget: Budget, calib: Calibration,
-                model: str, runner=run_claude, allow_write: bool = True, live: Live | None = None) -> str:
+                model: str, runner, allow_write: bool = True, live: Live | None = None) -> str:
     """One cheap call that scores every job against the goal and may propose
     extra jobs. Its spend is charged to the budget. Nothing is applied unless the
     whole answer is valid. Returns a status note."""
@@ -2955,10 +2970,12 @@ class Run:
     def __init__(self, s: RepoScan, tasks: list, budget: Budget, calib: Calibration, goal: str, models: list,
                  mode: str = "burn", executor: str = "claude", deadline: float | None = None,
                  task_timeout: float = 900, say=say, approved: dict | None = None, workers: int = 1,
-                 max_commits: int = MAX_COMMITS):
-        """`approved` (job id -> model tiers) is what the user saw and agreed to. Nothing else runs."""
+                 max_commits: int = MAX_COMMITS, login: Login | None = None):
+        """`approved` (job id -> model tiers) is what the user saw and agreed to. Nothing else runs. Without a `login`,
+        no session can start."""
         self.s, self.budget, self.calib, self.goal, self.models, self.mode = s, budget, calib, goal, models, mode
         self.mock, self.deadline, self.task_timeout = executor == "mock", deadline, task_timeout
+        self.login = login
         self.say, self.workers, self.root, self.state = say, workers, Path(s.root), state_dir(s.root)
         (self.state / "out").mkdir(parents=True, exist_ok=True)
         first = time.strftime("%Y%m%d-%H%M%S")  # a second run can start within the same second
@@ -3192,7 +3209,7 @@ class Run:
                 live = Live(share * opt.tokens)
                 cap_usd = live.max_tokens * MODELS[opt.model]["price"] * OUTPUT / 1e6
             session = functools.partial(run_claude, task.prompt, copy.folder if copy else self.root, opt.model,
-                                        task.write, cap_usd, timeout, live=live)
+                                        task.write, cap_usd, timeout, live=live, login=self.login)
         job = Job(len(self.log), task, opt, cap, entry, live, copy)
         self.running.append(job)
         job.future = self.pool.submit(session)
@@ -4841,9 +4858,11 @@ class Plan:
     """What there is to do here, and what a budget would buy of it. First all of it is found out, then it is shown: to
     people a line for each thing, in the order in which they need it, and to programs as a document."""
 
-    def __init__(self, args, root: Path, login: Login | None = None):
+    def __init__(self, args, root: Path, logins: dict | None = None):
+        """`logins` are those that have been asked before, for another repository."""
         self.args, self.root, self.began, self.notes = args, root, time.time(), []
-        self.login, self.calib = login or Login(), Calibration()
+        self.login: Login | None = None  # who pays, once somebody has to know
+        self.logins, self.calib = {} if logins is None else logins, Calibration()
         self.takes, self.at_most = args.max_commits, f"a run makes at most {many(args.max_commits, 'commit')}"
         self.alone = True  # or it is one of several
         self.nothing = ""  # why there is nothing to run
@@ -4925,6 +4944,17 @@ class Plan:
                           for t, tokens in tasks],
                     not_offered=[dict(id=tid, title=title, why=reason) for tid, (title, reason) in skipped.items()])
 
+    def who_pays(self) -> tuple[str, str]:
+        """Who that is, and why no job can start."""
+        if self.mock:
+            return "nobody, this is a mock run", ""
+        try:
+            login = login_for(self.root, self.args.logins)
+        except RuntimeError as e:
+            return "", str(e)
+        self.login = self.logins.setdefault(login, login)
+        return self.login.who
+
     def check(self) -> None:
         """Who pays, and what is left of that? A RuntimeError if a run cannot start."""
         args = self.args
@@ -4933,7 +4963,7 @@ class Plan:
         except ValueError as e:
             raise NoStart(e) from None
         self.mock, self.models = args.executor == "mock", args.models
-        self.payer, self.problem = ("nobody, this is a mock run", "") if self.mock else self.login.who
+        self.payer, self.problem = self.who_pays()
         self.endless = not (args.thrifty or args.deadline or self.mock)
         self.windows, self.paid = [], False
         if args.cmd == "plan":
@@ -5010,7 +5040,7 @@ class Plan:
             self.nothing = f"{why}. Add jobs with --task"
             return
         if args.smart:
-            runner, live = run_claude, Live()
+            runner, live = functools.partial(run_claude, login=self.login), Live()
             if self.mock:
                 def runner(*_a, **_k):
                     return Result(False, error="mock executor has no oracle")
@@ -5178,7 +5208,7 @@ class Plan:
         args = self.args
         return ([self.s, self.tasks, args.budget, self.calib, args.goal, self.models],
                 dict(mode=args.mode, executor=args.executor, task_timeout=args.task_timeout, workers=args.jobs,
-                     deadline=deadline, max_commits=args.max_commits,
+                     deadline=deadline, max_commits=args.max_commits, login=self.login,
                      approved={t.id: self.allowed[t.id] for t, _ in self.picks + self.standby}))
 
     def run(self) -> dict:
@@ -5221,7 +5251,7 @@ class Several:
         self.notes: list = []  # what is about all of them
         self.record: dict = {}  # once all is over
         self.ended = ""  # why nothing else can be paid for
-        began, login, places = time.time(), Login(), {}
+        began, logins, places = time.time(), {}, {}
         for root in roots:
             name = as_typed(root)
             try:
@@ -5230,7 +5260,7 @@ class Several:
                 args = what_counts(typed, root, ask and (lambda text, name=name: ask(f"repository: {name}\n\n{text}")))
                 if args.cmd == "run":
                     locks.enter_context(run_lock(root))
-                plan = Plan(args, root, login)
+                plan = Plan(args, root, logins)
                 if not plan.s.is_git:
                     raise RuntimeError("it is not a git repository with at least one commit")
                 self.plans.append(plan)

@@ -15,6 +15,7 @@ from laststand import Calibration, Result, build_tasks  # noqa: E402
 
 REAL_RUN_CLAUDE = laststand.run_claude  # captured at import, before the autouse fixture replaces it
 REAL_CLAUDE_CLI = laststand.claude_cli
+NORMAL = laststand.Login()  # the one that pays if nobody has said anything about it
 REAL_CLAUDE_COMMAND = laststand.claude_command
 FIND_TESTS = laststand.find_tests
 FAKE_CLAUDE = [sys.executable, str(Path(__file__).with_name("fake_claude.py"))]
@@ -31,7 +32,7 @@ KEY_LOGIN = {"loggedIn": True, "authMethod": "api_key", "apiProvider": "firstPar
 
 def answer_auth(monkeypatch, auth, version="2.1.358 (Claude Code)", usage=""):
     """A `claude` that only answers the three free questions; a job must never reach it."""
-    def cli(args, timeout=30):
+    def cli(args, login, timeout=30):
         out = {("--version",): version, ("auth", "status"): auth if isinstance(auth, str) else json.dumps(auth),
                ("-p", "/usage"): usage}
         return subprocess.CompletedProcess(args, 0, out[tuple(args[:2])], "")
