@@ -236,6 +236,18 @@ def test_conserve_has_no_standby(repo, capsys):
 
 # ------------------------------------------------------------ scan + tasks
 
+def test_dart_scan_recognises_test_suffix(plain):
+    for name in ("price.dart", "price_test.dart", "cart.dart"):
+        (plain / name).write_text("line\n" * 60)
+    project = scan(plain)
+    by_path = {f.path: f for f in project.files}
+    assert by_path["price_test.dart"].is_test
+    assert not by_path["price.dart"].is_test
+    titles = {t.title for t in build_tasks(project, per_kind=50)}
+    assert "Write tests for cart.dart" in titles
+    assert "Write tests for price.dart" not in titles
+
+
 def test_scan_non_git(plain):
     s = scan(plain)
     assert not s.is_git and not s.dirty and s.base == ""
