@@ -323,7 +323,10 @@ EDIT_TOOLS = READ_TOOLS + ",Edit,Write"
 # Names that never reach a model: denied to the tools (a Read rule also covers Glob, Grep
 # and everything below a matching folder) and left out of the diffs put into prompts. Those
 # use -D, which names a deleted file but omits its content: it may live on under such a name.
-SECRETS = ("**/.env*", "**/*.pem", "**/*.key")
+SECRETS = tuple(f"**/{name}" for name in (
+    ".env*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx", "*.ppk", "id_rsa*", "id_dsa*",
+    "id_ecdsa*", "id_ed25519*", ".ssh", ".aws", ".netrc", "_netrc", ".npmrc", ".pypirc", ".pgpass", ".htpasswd",
+    ".git-credentials", "*.tfstate*", "*.tfvars*"))
 SECRET_RULES = ",".join(f"Read({glob})" for glob in SECRETS)
 NO_SECRETS = ("--", ".", *(f":(exclude,glob,icase){glob}{below}" for glob in SECRETS for below in ("", "/**")))
 ONLY_SECRETS = ("--", *(spec.replace("exclude,", "") for spec in NO_SECRETS[2:]))

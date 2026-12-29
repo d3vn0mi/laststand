@@ -1032,7 +1032,8 @@ def test_planning_and_mock_runs_work_without_the_cli(repo, monkeypatch, capsys):
 
 @pytest.mark.parametrize("committed", [False, True])
 def test_secret_files_never_travel_inside_the_review_diff(repo, committed):
-    names = (".env", "deploy/.env.production", "deploy/server.pem", "ID.KEY", ".envs/.production/.postgres")
+    names = (".env", "deploy/.env.production", "deploy/server.pem", "ID.KEY", ".envs/.production/.postgres", ".npmrc",
+             "home/.ssh/config", "keys/id_ed25519", "Release.P12", "infra/prod.tfstate.backup")
     for name in names:
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text("OLD=1\n")

@@ -232,8 +232,10 @@ Jobs run unattended, so what they can reach is limited:
   commands, not even your tests: laststand does that, if you say so.
 - **Nothing outside its copy of the repository.** Reads and writes elsewhere are refused, and so are
   changes to `.git` and `.claude`.
-- **No secret files.** `.env*`, `*.pem` and `*.key` are never read, nor included in the diff that a review
-  job gets. This goes by name: a password in `settings.py` is as readable as the rest of that file.
+- **No secret files.** Files that usually hold secrets, such as `.env*`, `*.pem`, `id_rsa` and `.npmrc`, are never
+  read, nor included in the diff that a review job gets.
+  [All of them](https://github.com/d3vn0mi/laststand/blob/main/SECURITY.md#what-it-does-about-it). This goes by name: a
+  password in `settings.py` is as readable as the rest of that file.
 - **Nothing of the repository's own runs.** Its Claude Code hooks, plugins and MCP servers are not
   started, and neither are its git hooks and the diff tools that its git settings name.
 

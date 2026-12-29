@@ -8,6 +8,12 @@ settled.
 
 ## [Unreleased]
 
+### Changed
+
+- More kinds of files that usually hold secrets are kept from the models: SSH keys, key stores, `.netrc`, `.npmrc`,
+  `.pypirc`, Terraform state and others.
+  [All of them](https://github.com/d3vn0mi/laststand/blob/main/SECURITY.md#what-it-does-about-it).
+
 ### Fixed
 
 - Rust source files with `#[cfg(test)]` inline tests count as tested, and get no new test-writing job (#1).

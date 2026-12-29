@@ -49,6 +49,12 @@ def test_readme_documents_every_option(capsys):
     assert options and {o for o in options if o not in table} == set()
 
 
+def test_every_file_that_no_model_may_read_is_named():
+    listed = re.findall(r"`([^`]+)`", (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+                        .split("Files that usually hold secrets")[1].split("\n- ")[0])
+    assert [f"**/{name}" for name in listed] == list(laststand.SECRETS)
+
+
 SETTINGS_PAGE = (ROOT / "docs" / "settings.md").read_text(encoding="utf-8")
 JOBS_PAGE = (ROOT / "docs" / "jobs.md").read_text(encoding="utf-8")
 
