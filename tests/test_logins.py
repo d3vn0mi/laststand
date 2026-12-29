@@ -63,6 +63,7 @@ def test_a_login_has_a_folder_that_claude_code_keeps_it_in(repo, monkeypatch, tm
     ("[login.work]\nfolder = '~/.claude-work'\nrepos = [1]\n", "[login.work] repos takes a list of folders"),
     ("[login.work]\nfolder = '~/.claude-work'\nrepos = []\nkey = 'x'\n", "[login.work] key: there is no such key"),
     ("[login.'my work']\nfolder = '~/.claude-work'\nrepos = []\n", '[login.my work]: the name can only have letters'),
+    (table("a" * 32), "the name can only have letters, digits, - and _, and 31 of them at most"),
     ("[login]\nfolder = '~/.claude-work'\n", "login has to be a table: [login.NAME]"),
     (table("work", "~/code") + table("me", "~/x", "~/code/"), "[login.me] repos: ~/code is there for [login.work]"),
 ])
@@ -97,6 +98,121 @@ def test_going_without_settings_does_not_change_who_pays(repo, capsys):
     ours("this is not TOML\n" + table("work", repo))
     code, out, err = call(capsys, "scan", repo, "--no-config")
     assert (code, out) == (2, "") and "config.toml: " in err
+
+
+@pytest.mark.parametrize("form", ["utf-16", "utf-16-le", "latin-1", "folder", "dangling link", "ascii in two bytes"])
+def test_what_nobody_can_read_may_be_about_a_login(repo, capsys, form):
+    """An editor or a shell can write a file in another way than laststand reads it. Then no option helps."""
+    file, text = laststand.HOME / "config.toml", "# für die Arbeit\n" + table("work", repo)
+    if form == "ascii in two bytes":  # that is valid UTF-8 as well, and the word is not in there
+        form, text = "utf-16-be", table("work", repo)
+    laststand.HOME.mkdir(exist_ok=True)
+    if form == "folder":
+        file.mkdir()
+    elif form == "dangling link":
+        if laststand.WINDOWS:
+            pytest.skip("not everybody may make links there")
+        file.symlink_to("gone.toml")
+    else:
+        file.write_bytes(text.encode(form))
+    for command in ["scan", repo], ["scan", repo, "--no-config"], ["plan", repo, "-b", "2M", "--no-config"], []:
+        code, out, err = call(capsys, *command)
+        assert (code, out) == (2, "") and re.fullmatch(r"error: .*config\.toml: .*\n", err), command
+    assert err.endswith(": it has to be text in UTF-8\n") == (form in ("utf-16", "utf-16-le", "latin-1"))
+
+
+@pytest.fixture
+def closed(tmp_path):
+    """Close a folder, so that nobody can look into it."""
+    folders = []
+
+    def close(folder):
+        folder.mkdir(exist_ok=True)
+        folders.append(folder)
+        folder.chmod(0)
+        if os.access(folder, os.X_OK):
+            pytest.skip("who runs this can look into any folder")
+        return folder
+    yield close
+    for folder in folders:
+        folder.chmod(0o700)
+
+
+def test_a_table_that_nobody_can_get_to_is_not_taken_for_none(repo, capsys, closed):
+    """After a call with sudo, laststand's folder can belong to somebody else."""
+    ours(table("work", repo))
+    file = closed(laststand.HOME) / "config.toml"
+    for command in ["scan", repo], ["plan", repo, "-b", "2M", "--no-config"], []:
+        code, out, err = call(capsys, *command)
+        assert (code, out) == (2, "") and "denied" in err and str(file) in err
+
+
+def test_a_folder_that_nobody_can_look_into_names_nothing(code, capsys, closed, states):
+    shop, there = a_repo(code / "work", "shop"), closed(code / "closed") / "code"
+    ours(table("work", code / "work", there) + table("me", "~/x", folder=there))
+    assert who(capsys, shop) == TEAM
+    assert f"note: [login.work] names what is not there: {there}" in call(capsys, "plan", shop, "-b", "2M")[1]
+
+
+def test_a_login_has_one_table(code, capsys):
+    """With two, one of them could go on after the other one has come to its limit."""
+    folder, link = code / "claude-work", code / "link"
+    ours(table("work", "~/a", folder=folder) + table("me", "~/b", folder=f"{folder}/"))
+    said = f"[login.me] folder: {folder} is there for [login.work] as well. Name all of its repositories in one table"
+    code_, out, err = call(capsys, "scan", code)
+    assert (code_, out) == (2, "") and err.endswith(f"config.toml: {said}\n")
+    if not laststand.WINDOWS:
+        folder.mkdir()
+        link.symlink_to(folder, target_is_directory=True)
+        ours(table("work", "~/a", folder=folder) + table("me", "~/b", folder=link))
+        assert call(capsys, "scan", code)[2].endswith(f"{said.replace(str(folder), str(link))}\n")
+
+
+def test_the_normal_login_can_have_a_name(tmp_path, capsys, monkeypatch, started):
+    """Or nothing in ~/work could go through it once ~/work is there for another one. Claude Code keeps it in ~/.claude,
+    if nobody names a folder. So nobody does."""
+    shop, mine, other = a_repo(tmp_path / "work", "shop"), a_repo(tmp_path / "work", "mine"), a_repo(tmp_path, "other")
+    usual, folder = tmp_path / ".claude", tmp_path / "claude-work"
+    monkeypatch.setattr(laststand.Path, "home", lambda: tmp_path)
+    ours(table("work", shop.parent, folder=folder) + table("me", mine, folder=usual))
+    said = "nobody is logged in for [login.me]. To do so, run `claude` once without CLAUDE_CONFIG_DIR"
+    assert call(capsys, "run", other, "-b", "2M", "--yes") == (2, "", f"error: {said}\n")
+    for each in usual, folder:
+        each.mkdir()
+
+    def run(root, used):
+        monkeypatch.setenv("WHO", json.dumps({"configDirectory": str(used)}))
+        code, out, _ = call(capsys, "run", root, "-b", "2M", "--yes", "--only", "bughunt", "--again")
+        return code, re.search("paid by: (.*)", out)[1], {login for _, login in started()}
+    of_me = 0, "your Claude max plan (me)", {f"None, others in {usual}"}
+    assert run(mine, usual) == run(other, usual) == of_me  # and it still pays for all that no table names
+    of_work = 0, TEAM, {str(folder)}
+    assert run(shop, folder) == of_work
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(folder))  # in this terminal, the other one is the normal one
+    assert run(mine, usual) == of_me and run(shop, folder) == run(other, folder) == of_work
+
+
+def test_the_login_of_this_terminal_can_be_one_with_a_name(code, capsys, monkeypatch, states):
+    """Somebody has said so with CLAUDE_CONFIG_DIR, for all that begins there. It is still the same login: with one
+    limit, and one name."""
+    shop, notes, other = a_repo(code / "work", "shop"), a_repo(code / "private", "notes"), a_repo(code, "other")
+    folder = code / "claude-work"
+    folder.mkdir()
+    ours(table("me", code / "private") + table("work", code / "work", folder=folder))
+    of_me = "your Claude pro plan (me)"
+    assert [who(capsys, root) for root in (shop, notes, other)] == [TEAM, of_me, MAX]
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(folder))
+    assert [who(capsys, root) for root in (shop, notes, other)] == [TEAM, of_me, TEAM]
+    assert [login.name for login in laststand.own_logins()] == ["work", "me"]
+    states.update({"": [week(1, 1)], "work": [week(40, 20)], "me": [week(50, 40)]})
+    out = overview(capsys)[1]
+    assert re.findall("paid by: (.*)", out) == [TEAM, of_me] and MAX not in out
+    assert f"\n\nIn any other repository, {USES}\n" in out and f"\n\nIn a repository of [login.me], {USES}\n" in out
+    found = json.loads(call(capsys, "status", "--json")[1])
+    assert found["paid_by"] == TEAM and [login["name"] for login in found["logins"]] == ["work", "me"]
+    ours(table("work", folder=folder))  # it is in use, although no table names anything
+    states["work"] = [week(40, 20)]
+    assert f"\n\nIn the folder of a project, {USES}\n" in overview(capsys)[1]
 
 
 # ----------------------------------------------------------------- which one
@@ -858,7 +974,9 @@ def test_a_mistake_in_the_options_for_claude_is_said_before_anybody_is_asked(cap
     """Without a command, all logins are asked at the same time, and each of these threads would crash."""
     asked = []
     monkeypatch.setattr(laststand, "claude_cli", lambda args, login: asked.append(args))
-    ours("".join(table(name, a_repo(code / "work", name), folder=code) for name in ("one", "two")))
+    for name in "one", "two":
+        (code / f"login-{name}").mkdir()
+    ours("".join(table(name, a_repo(code / "work", name), folder=code / f"login-{name}") for name in ("one", "two")))
     monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", "--settings my.json")
     monkeypatch.chdir(code / "work" / "one")
     assert call(capsys, *command) == (

@@ -2057,8 +2057,8 @@ def preflight(login: Login) -> tuple[str, str]:
     if login.name:
         needed, table = MIN_NAMED, f"[login.{login.name}]"
         unsure = "", f"`claude auth status` gave no usable answer about {table}, so nobody knows who would pay"
-        nobody = (f"nobody is logged in for {table}. To do so, run `claude` once with "
-                  f"CLAUDE_CONFIG_DIR={login.folder}")
+        nobody = (f"nobody is logged in for {table}. To do so, run `claude` once with"
+                  + ("out CLAUDE_CONFIG_DIR" if login.usual else f" CLAUDE_CONFIG_DIR={in_a_command(login.folder)}"))
         if not os.path.isdir(login.folder):  # `claude` would make it
             return "", nobody
     try:
@@ -2224,11 +2224,20 @@ class Login:
     folder: Path | None = None
     repos: tuple = ()
 
+    @property
+    def usual(self) -> bool:
+        """Whether this is the folder that Claude Code takes if nobody names one."""
+        return same_folder(self.folder, Path.home() / ".claude")
+
     def environment(self) -> dict:
         """The variables for a `claude` that is to use this login. Some sign-ins for API accounts are kept in a folder
         of their own, and once a login has ended, Claude Code takes one of those. So that has to be the same folder."""
-        both = "CLAUDE_CONFIG_DIR", "ANTHROPIC_CONFIG_DIR"
-        return os.environ | (dict.fromkeys(both, str(self.folder)) if self.folder else {})
+        if not self.folder:
+            return dict(os.environ)
+        named = os.environ | dict.fromkeys(("CLAUDE_CONFIG_DIR", "ANTHROPIC_CONFIG_DIR"), str(self.folder))
+        if self.usual:
+            del named["CLAUDE_CONFIG_DIR"]
+        return named
 
     @functools.cached_property
     def who(self) -> tuple[str, str]:
@@ -2253,6 +2262,8 @@ class Login:
 
 def same_folder(one: Path, other: Path) -> bool:
     """Whether two paths lead to the same folder, however they are spelt."""
+    if one == other:  # also if it is not there yet
+        return True
     try:
         first, second = os.stat(one), os.stat(other)
     except OSError:
@@ -2401,10 +2412,11 @@ def status() -> dict:
     limits = {login: shared(login.windows[0]) for login in logins}
     for login in sorted(logins, key=lambda login: limits[login][-1].resets if limits[login] else math.inf):
         (payer, problem), (windows, paid), what, how = login.who, login.windows, "", ""
-        if login.name and not login.repos:
+        normal = login is logins[0]
+        if not (normal or login.repos):
             what = f"Nothing uses this login yet. Name your repositories in [login.{login.name}]"
         elif payer:
-            what, how = what_fits(windows, f"In a repository of [login.{login.name}]" if login.name else
+            what, how = what_fits(windows, f"In a repository of [login.{login.name}]" if not normal else
                                   "In any other repository" if len(logins) > 1 else "In the folder of a project")
         for part in login.about(), f"  {login.gone}" * bool(login.gone), f"\n{what}" * bool(what), f"\n  {how}":
             if part.strip():
@@ -2416,7 +2428,8 @@ def status() -> dict:
     if any(limits.values()):
         say("Claude does not say how many tokens you have left. So begin small, and look here again afterwards.")
     return dict(version=VERSION, **found[logins[0]], logins=[
-        dict(name=login.name, repos=[str(folder) for folder in login.repos], **found[login]) for login in logins[1:]])
+        dict(name=login.name, repos=[str(folder) for folder in login.repos], **found[login])
+        for login in logins if login.name])
 
 
 def extra_args() -> list:
@@ -4108,7 +4121,9 @@ def not_here(name: str) -> str:
 
 def read_file(path: Path, name: str, own: bool) -> dict:
     """The tables of a settings file. A mistake in one ends the program: it could be in what is off limits."""
-    if not os.path.lexists(path):
+    try:
+        os.lstat(path)  # whether it is there. If nobody may look, that is an error as well
+    except (FileNotFoundError, NotADirectoryError):
         return {}
     try:
         if not path.is_file():  # reading a pipe would never end
@@ -4130,6 +4145,8 @@ def read_file(path: Path, name: str, own: bool) -> dict:
             if not isinstance(content, dict) or table != "settings" and not all(
                     isinstance(entry, dict) for entry in content.values()):
                 raise ValueError(f"{table} has to be a table: {form}")
+    except UnicodeDecodeError:  # such as what `>` writes in Windows PowerShell
+        raise RuntimeError(f"{name}: it has to be text in UTF-8") from None
     except (ValueError, RecursionError) as e:
         raise RuntimeError(f"{name}: {one_line(str(e))}") from None
     return tables
@@ -4180,12 +4197,13 @@ def read_model(label: str, name: str, table: dict) -> dict:
 
 
 def read_logins(tables: dict) -> list:
-    """The normal login of Claude Code, and then those that the user has named."""
-    logins = [Login()]
+    """The normal login of Claude Code, and then the others that the user has named. The normal one can have a name as
+    well. But no login has two: one of them would go on after the other one has come to its limit."""
+    logins, here = [Login()], Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     for name, table in tables.items():
         label = f"{own_file()}: [login.{short(name)}]"
         if not re.fullmatch(r"[\w-]{1,31}", name):
-            raise RuntimeError(f"{label}: the name can only have letters, digits, - and _")
+            raise RuntimeError(f"{label}: the name can only have letters, digits, - and _, and 31 of them at most")
         for key in (*table, *LOGIN):
             if key not in LOGIN:
                 raise RuntimeError(f"{label} {short(key)}: there is no such key. {closest(key, LOGIN)}")
@@ -4193,10 +4211,17 @@ def read_logins(tables: dict) -> list:
                 raise RuntimeError(f"{label} has no {key}. That takes {LOGIN[key][0]}")
         login = Login(name, **{key: read_value(f"{label} ", key, value, LOGIN) for key, value in table.items()})
         for folder, other in itertools.product(login.repos, logins):
-            if any(folder == named or same_folder(folder, named) for named in other.repos):
+            if any(same_folder(folder, named) for named in other.repos):
                 raise RuntimeError(f"{label} repos: {as_typed(folder)} is there for [login.{other.name}] as well. Only "
                                    "one login can pay for it")
-        logins.append(login)
+        for other in logins:
+            if other.folder and same_folder(login.folder, other.folder):
+                raise RuntimeError(f"{label} folder: {as_typed(login.folder)} is there for [login.{other.name}] as "
+                                   "well. Name all of its repositories in one table")
+        if same_folder(login.folder, here):
+            logins[0] = login
+        else:
+            logins.append(login)
     return logins
 
 
@@ -4207,9 +4232,10 @@ def login_tables() -> dict:
     try:
         return read_file(file, own_file(), own=True).get("login", {})
     except RuntimeError:
-        if file.is_file() and b"login" in file.read_bytes():
-            raise
-        return {}  # it is about something else
+        with contextlib.suppress(OSError, UnicodeDecodeError):
+            if file.is_file() and not re.search("login|\0", file.read_text(encoding="utf-8")):
+                return {}  # it is about something else
+        raise
 
 
 def own_logins() -> list:
