@@ -159,6 +159,9 @@ def test_what_was_taken_over_can_go(shop, calib, monkeypatch, capsys, how):
                    f"remove: {r['branch']} and 4 files: all of its work is in other branches",
                    "removed: 1 branch and 4 files"]
     assert learned(shop) == knew and records(shop) == record  # the next run buys nothing twice
+    sh(shop, "reflog", "expire", "--expire=now", "--all")
+    sh(shop, "gc", "-q", "--prune=now")  # nor does it once git has forgotten the branch
+    assert learned(shop) == knew
     assert clean(capsys, shop)[1] == ["clean: earlier runs have left nothing here"]
 
 
