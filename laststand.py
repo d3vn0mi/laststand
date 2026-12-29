@@ -3294,7 +3294,7 @@ class Run:
             trial = Trial(one_line(str(e))[:300], none=True)
         self.look()
         for failed in (t for t in (trial, proof) if t.none):
-            self.no_more(f"stopped before the first job: {failed.why}", 1)
+            self.no_more(f"stopped before the first job: {failed.why}", 2)
         if self.stop:
             return
         self.latest = trial.seconds + proof.seconds
@@ -5386,7 +5386,7 @@ class Several:
             raise
         finally:  # also then, somebody may be waiting for a sign: see afterwards()
             for plan, run in runs.items():  # each has a report: what a killed run has left there is only in that one
-                run.no_more(f"its turn has not come: {stop}", 1)
+                run.no_more(f"its turn has not come: {stop}", 2)
                 plan.record = run.end()
             self.over(stop, crashed)
         return self.record
