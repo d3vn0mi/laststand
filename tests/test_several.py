@@ -1,15 +1,19 @@
 """Several repositories in one call: what they share, and what each has for itself."""
 import json
+import os
 import re
 import signal
+import sys
 import time
+from types import SimpleNamespace
 
 import laststand
 import pytest
 import test_clean
-from laststand import build_tasks, scan
+from laststand import Result, build_tasks, scan
 
-from conftest import sh, write
+from conftest import records, sh, write
+from test_parallel import Team
 
 NO_GIT = "it is not a git repository with at least one commit"
 asked = test_clean.asked
@@ -400,3 +404,338 @@ def test_jobs_that_one_repository_defines_are_only_for_that_one(tmp_path, capsys
     first, second = out.split("repository 2 of 2: ")
     assert "docstrings" not in first.split("repository 1 of 2: ")[1] and ".blade" not in first
     assert "docstrings" in second and "src/b.blade" in second
+
+
+# ----------------------------------------------------------------- run
+
+@pytest.fixture
+def turns(monkeypatch):
+    """What each run may do when its turn comes: its name, money, commits, and seconds."""
+    seen, work = [], laststand.Run.work
+
+    def noted(self):
+        seen.append(SimpleNamespace(name=self.root.name, may=self.budget.left - self.reserve, commits=self.max_commits,
+                                    seconds=None if self.deadline is None else self.deadline - time.time()))
+        work(self)
+    monkeypatch.setattr(laststand.Run, "work", noted)
+    return seen
+
+
+def ran(capsys, *args):
+    """The document of a run that nobody has to agree to."""
+    code, out, err = call(capsys, "run", *args, "--yes", "--json")
+    return code, json.loads(out), err
+
+
+def todo(folder, prompt, live):
+    """A session that does what it is told, in one file. Its text says which."""
+    path = re.search(r"src/\w+\.py", prompt)[0]
+    write(folder, path, (folder / path).read_text().replace("# TODO: one", "# done"))
+
+
+def branches(root):
+    return [name for name in sh(root, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
+            if name.startswith("laststand")]
+
+
+def test_each_repository_gets_a_branch_and_a_report_of_its_own(tmp_path, capsys, monkeypatch, turns):
+    big, small = sized(tmp_path, "big", 4), sized(tmp_path, "small", 1)
+    Team(monkeypatch, work=todo)
+    code, out, err = call(capsys, "run", big, small, "-b", "2M", "--yes", "--only", "todo")
+    assert (code, err) == (0, "") and [turn.name for turn in turns] == ["small", "big"]
+    first, second = out.split("\nrepository 1 of 2: ")[2:], out.split("\nrepository 2 of 2: ")[2:]
+    assert re.match(re.escape(str(small)) + r", with up to 950\.0k tokens, done in [\w. ]+ at most\n\[1] starts: ",
+                    first[0])
+    assert second[0].startswith(f"{big}, with up to ") and len(records(small)) == len(records(big)) == 1
+    for root, count in (small, 2), (big, 5):
+        [branch], [r] = branches(root), records(root)
+        assert r["branch"] == branch and len(sh(root, "log", "--format=%h", f"main..{branch}").split()) == count
+        assert f"\nchanges: on branch {branch}, to see with: git -C {root} diff HEAD...{branch}\n" in out
+        assert f"\nreport: {laststand.state_dir(root)}{os.sep}report-{r['stamp']}.md\n" in out
+        assert not sh(root, "status", "--porcelain") and len(sh(root, "worktree", "list").splitlines()) == 1
+    assert out.endswith(
+        f"\n\nrepository 1 of 2: {small}: 0 verified, 2 unverified, 0 parked, on branch {branches(small)[0]}\n"
+        f"repository 2 of 2: {big}: 0 verified, 5 unverified, 0 parked, on branch {branches(big)[0]}\n"
+        "done: 0 verified, 7 unverified, 0 parked in 2 repositories\nspent: 140.0k tokens of 2.0M tokens (7%)\n")
+
+
+def test_the_question_is_one_for_all(tmp_path, capsys, monkeypatch):
+    one, two, three = sized(tmp_path, "one", 2), sized(tmp_path, "two", 3), sized(tmp_path, "three", 4)
+    questions = []
+    monkeypatch.setattr(laststand, "somebody_is_here", lambda: True)
+    monkeypatch.setattr(laststand, "confirm", lambda question: questions.append(question))
+    code, out, _ = call(capsys, "run", one, two, "-b", "2M")
+    assert code == 1 and questions == [
+        "\nSpend up to 1.9M tokens now, in 2 repositories, paid by your Claude max plan? [y/N] "]
+    assert out.count("[1] starts: ") == 0 and not (laststand.state_dir(one) / "out").exists()
+    monkeypatch.setattr(laststand, "find_tests", lambda s: ("" if s.root == str(one) else "make check", "make", "x"))
+    call(capsys, "run", one, two, three, "-b", "2M")
+    assert questions[-1].endswith(" plan, and run the tests of 2 of them on what the jobs write? [y/N] ")
+    call(capsys, "run", two, three, "-b", "2M")
+    assert questions[-1].endswith(" plan, and run their tests on what the jobs write? [y/N] ")
+    monkeypatch.setattr(laststand, "find_tests", lambda s: ("", "nobody knows", "x"))
+    call(capsys, "run", two, three, "-b", "2M")
+    assert questions[-1].endswith(" plan, without running any tests? [y/N] ")
+
+
+@pytest.mark.parametrize("share", [0.1, 1, 4])
+def test_together_they_never_spend_more_than_that(tmp_path, capsys, monkeypatch, share, turns):
+    """Whatever the jobs really cost: what is saved goes on, and what costs more is taken from those still to come."""
+    roots = [sized(tmp_path, name, count) for name, count in (("one", 3), ("two", 4), ("three", 5))]
+    monkeypatch.setattr(laststand, "run_mock", lambda task, opt, cap: Result(
+        True, int(opt.tokens * min(share, cap)), opt.usd * min(share, cap), "t"))
+    code, r, _ = ran(capsys, *roots, "-b", "200k", "--executor", "mock")
+    each = r["repositories"]
+    assert code == 0 and [one["repo"] for one in each] == list(map(str, roots)) and r["exit"] == 0
+    assert r["spent"] == pytest.approx(sum(one["spent"] for one in each)) and r["spent"] <= 190_000
+    left = 190_000
+    for still, turn, one in zip((3, 2, 1), turns, each, strict=True):
+        assert turn.may == pytest.approx(left / still) and one["spent"] <= turn.may + 1e-6
+        left -= one["spent"]
+    assert turns[-1].may > 190_000 / 3 if share < 1 else r["spent"] > 0.5 * 190_000
+
+
+def test_money_that_is_left_over_only_buys_what_the_plan_has_shown(tmp_path, capsys, monkeypatch):
+    roots = [sized(tmp_path, "one", 3), sized(tmp_path, "two", 9)]
+    monkeypatch.setattr(laststand, "run_mock", lambda task, opt, cap: Result(True, opt.tokens // 10, opt.usd / 10, "t"))
+    options = "-b", "120k", "--max-commits", "60", "--models", "opus"
+    _, plan, _ = planned(capsys, *roots, *options)
+    shown = [{job["id"] for job in one["jobs"] + one["standby"]} for one in plan["repositories"]]
+    _, r, _ = ran(capsys, *roots, *options, "--executor", "mock")
+    done = [{job["id"] for job in one["jobs"]} for one in r["repositories"]]
+    assert done[1] - {job["id"] for job in plan["repositories"][1]["jobs"]}  # there was enough for more than planned
+    assert all(ids <= known for ids, known in zip(done, shown, strict=True))
+
+
+def test_what_one_does_not_commit_the_others_may(tmp_path, capsys, monkeypatch, turns):
+    roots = [sized(tmp_path, name, count) for name, count in (("one", 5), ("two", 6), ("three", 7))]
+    Team(monkeypatch, work=lambda folder, prompt, live: folder.parts and "two" in str(folder) and todo(
+        folder, prompt, live) or None)
+    code, out, _ = call(capsys, "run", *roots, "-b", "3M", "--yes", "--only", "todo", "--max-commits", "6")
+    made = [len(sh(root, "log", "--format=%h", f"main..{branches(root)[0]}").split()) if branches(root) else 0
+            for root in roots]
+    assert [turn.commits for turn in turns] == [2, 3, 6 - made[1]] and made[0] == made[2] == 0 < made[1] <= 3
+
+
+CHECK = ('import pathlib, sys\nfiles = pathlib.Path("src").glob("*.py")\n'
+         'sys.exit("nonsense" in "".join(file.read_text() for file in files))\n')
+BROKEN = "import sys\nsys.exit('nothing works')\n"
+WITH = f'"{sys.executable}" check.py'
+
+
+@pytest.fixture
+def tested(tmp_path, monkeypatch):
+    """Repositories whose tests pass, or do not. laststand breaks a file with something that check.py finds."""
+    monkeypatch.setitem(laststand.BROKEN, ".py", "nonsense")
+    return lambda name, count, check=CHECK: sized(tmp_path, name, count, **{"check.py": check})
+
+
+def test_the_tests_of_all_come_first(tested, capsys, monkeypatch, turns):
+    """Or the part of one whose tests cannot judge would be lost once the others are done."""
+    roots = [tested("one", 1), tested("two", 2, BROKEN), tested("three", 3)]
+    others = []  # copies of repositories whose turn it is not: with their dependencies, they can be big
+
+    def work(folder, prompt, live):
+        others.extend(copy for root in roots for copy in laststand.copies_in(laststand.state_dir(root) / "bench")
+                      if laststand.state_dir(root) not in folder.parents)
+        todo(folder, prompt, live)
+    Team(monkeypatch, work=work)
+    code, out, err = call(capsys, "run", *roots, "-b", "2M", "--yes", "--only", "todo", "--test", WITH, "-j", "1")
+    told = out.split("those after it.\n")[1]
+    before, after = told.split(", with up to ", 1)
+    assert before.count("first the tests, on a copy of your last commit: ") == 3 and " starts: " not in before
+    assert "first the tests" not in after
+    why = "needs setup: the tests do not pass on your last commit (exit code 1)"
+    assert f"\nnote: without {roots[1]}: {why}\n" in before and [turn.name for turn in turns] == ["one", "three"]
+    assert turns[0].may == pytest.approx(950_000)  # half of it, not a third
+    assert f"\nrepository 2 of 3: {roots[1]}: {why}\n" in out.split("\nspent: ")[-2] and (code, err) == (1, "")
+    assert "2 verified" in out and "4 verified" in out
+    assert "\ndone: 6 verified, 0 unverified, 0 parked in 2 repositories\n" in out
+    assert out.count("First, the tests of all repositories run.") == 1
+    assert [r["exit"] for root in roots for r in records(root)] == [0, 2, 0]
+    assert not others
+
+
+def test_if_no_tests_can_judge_no_job_starts(tested, capsys, monkeypatch):
+    roots = [tested("one", 1, BROKEN), tested("two", 2, BROKEN)]
+    monkeypatch.setattr(laststand, "run_claude", lambda *_, **__: pytest.fail("it has started"))
+    code, out, err = call(capsys, "run", *roots, "-b", "2M", "--yes", "--test", WITH)
+    assert (code, err) == (2, "error: needs setup: the tests do not pass on your last commit (exit code 1)\n")
+    assert out.endswith(f"\nnote: without {roots[1]}: {err.removeprefix('error: ')}\ndone: no job has started\n"
+                        "spent: 0 tokens of 2.0M tokens (0%)\n")
+    write(roots[0], "check.py", "")
+    sh(roots[0], "commit", "-q", "-a", "-m", "check nothing")
+    code, r, err = ran(capsys, *roots, "-b", "2M", "--test", WITH)
+    assert code == r["exit"] == 2 and [one["exit"] for one in r["repositories"]] == [2, 2]
+    assert err.endswith("error: needs setup: the tests of none of these repositories can judge the jobs\n")
+
+
+def test_who_pays_is_the_same_for_all(tmp_path, capsys, monkeypatch, turns):
+    """Once a limit is reached, no other repository gets a turn."""
+    roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2), ("three", 3))]
+
+    def work(folder, prompt, live):
+        if "two" in str(folder):
+            live.over = laststand.LIMIT
+            return Result(False, 100, 0.01, "", error=laststand.LIMIT, outage=True)
+        return todo(folder, prompt, live)
+    Team(monkeypatch, work=work)
+    code, r, _ = ran(capsys, *roots, "-b", "2M", "--only", "todo")
+    assert code == r["exit"] == 1 and [turn.name for turn in turns] == ["one", "two"]
+    assert [one["repo"] for one in r["repositories"]] == list(map(str, roots[:2])) and laststand.LIMIT in r["stop"]
+    assert r["left_out"] == [{"repo": str(roots[2]), "why": f"its turn has not come: {laststand.LIMIT}"}]
+    out = call(capsys, "run", *roots, "-b", "2M", "--yes", "--only", "todo", "--again")[1].split("\nreport: ")[-1]
+    assert f": 0 verified, 0 unverified, 0 parked, 1 failed, stopped: {laststand.LIMIT}\n" in out
+    assert not records(roots[2]) and not laststand.copies_in(laststand.state_dir(roots[2]) / "bench")
+
+
+def test_who_pays_is_asked_for_all_at_once(tmp_path, capsys, monkeypatch):
+    roots, asked_for = [sized(tmp_path, name, 2) for name in ("one", "two", "three")], []
+    monkeypatch.setattr(laststand, "preflight", lambda: asked_for.append("who") or ("your Claude max plan", ""))
+    monkeypatch.setattr(laststand, "usage", lambda payer: asked_for.append("how much") or ([], False))
+    monkeypatch.setattr(laststand, "somebody_is_here", lambda: True)
+    monkeypatch.setattr(laststand, "confirm", lambda question: False)
+    assert call(capsys, "run", *roots, "-b", "2M")[0] == 1 and asked_for == ["who", "how much"]
+
+
+def test_whoever_interrupts_it_ends_all_of_it(tested, capsys, monkeypatch, turns):
+    roots = [tested("one", 1), tested("two", 2), tested("three", 3)]
+
+    def work(folder, prompt, live):
+        laststand.HURRY.append(time.monotonic())
+        return todo(folder, prompt, live)
+    Team(monkeypatch, work=work)
+    code, out, err = call(capsys, "run", *roots, "-b", "2M", "--yes", "--only", "todo", "--test", WITH, "--after-run",
+                          "false")
+    assert (code, err) == (130, "") and [turn.name for turn in turns] == ["one"] and "`false`" not in out
+    assert f"\nrepository 2 of 3: {roots[1]}: its turn has not come: interrupted\n" in out
+    for root in roots:  # nothing stays behind
+        assert len(sh(root, "worktree", "list").splitlines()) == 1 and len(records(root)) == (root == roots[0])
+
+
+def test_whoever_interrupts_the_tests_ends_all_of_it(tested, capsys, monkeypatch, turns):
+    roots = [tested("one", 1), tested("two", 2)]
+    monkeypatch.setattr(laststand.Bench, "run", lambda self, *_, **__: laststand.HURRY.append(1) or laststand.Trial(
+        "interrupted", none=True))
+    code, r, _ = ran(capsys, *roots, "-b", "2M", "--only", "todo", "--test", WITH)
+    assert code == r["exit"] == 130 and turns == [] and [one["exit"] for one in r["repositories"]] == [130]
+    assert [one["repo"] for one in r["left_out"]] == [str(roots[1])]
+
+
+@pytest.mark.parametrize("mistake", [OSError("no space left"), KeyError("ours")])
+def test_what_goes_wrong_in_one_run_does_not_leave_the_others_open(tmp_path, capsys, monkeypatch, turns, mistake):
+    """The disk can be full there, or a file cannot be read. A mistake of ours ends all: its traceback helps to find
+    it."""
+    roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2), ("three", 3))]
+    closed, close, choose = [], laststand.Run.close, laststand.Run.choose
+
+    def chosen(self):
+        if self.root.name == "two":
+            raise mistake
+        return choose(self)
+    monkeypatch.setattr(laststand.Run, "choose", chosen)
+    monkeypatch.setattr(laststand.Run, "close", lambda self: closed.append(self.root.name) or close(self))
+    options = "-b", "2M", "--yes", "--executor", "mock"
+    if isinstance(mistake, OSError):
+        code, out, _ = call(capsys, "run", *roots, *options)
+        assert code == 1 and f"\nrepository 2 of 3: {roots[1]}: crashed: OSError: no space left\n" in out
+        assert [turn.name for turn in turns] == ["one", "two", "three"]
+    else:
+        with pytest.raises(KeyError, match="ours"):
+            call(capsys, "run", *roots, *options)
+        assert [turn.name for turn in turns] == ["one", "two"]
+    assert sorted(closed) == ["one", "three", "two"] and len(records(roots[1])) == 1
+
+
+def test_the_time_is_for_all_of_them(tested, capsys, monkeypatch, turns):
+    roots, limits = [tested("one", 1), tested("two", 2), tested("three", 3)], []
+    trial = laststand.Bench.run
+    monkeypatch.setattr(laststand.Bench, "run", lambda self, *args, **options: limits.append(
+        self.limit()) or trial(self, *args, **options))
+    Team(monkeypatch, work=todo)
+    code, _, _ = ran(capsys, *roots, "-b", "2M", "--only", "todo", "--test", WITH, "--deadline", "10m")
+    assert code == 0 and limits[0] == pytest.approx(600, abs=20)  # the first tests may take all of it
+    assert [round(turn.seconds / 60) for turn in turns] == [3, 5, 10]
+
+
+def test_once_the_time_is_over_nothing_else_begins(tmp_path, capsys, monkeypatch, turns):
+    roots, work = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))], laststand.Run.work
+
+    def slow(self):
+        work(self)
+        monkeypatch.setattr(time, "time", lambda now=time.time: now() + 600)
+    monkeypatch.setattr(laststand.Run, "work", slow)
+    code, r, _ = ran(capsys, *roots, "-b", "2M", "--executor", "mock", "--deadline", "10m")
+    assert code == 1 and [turn.name for turn in turns] == ["one"]
+    assert r["left_out"] == [{"repo": str(roots[1]), "why": "its turn has not come: the deadline has come"}]
+
+
+def test_jobs_that_one_repository_defines_run_only_there(tmp_path, capsys, monkeypatch):
+    """The second one has the tables of its own again when its turn comes. So has the first one."""
+    monkeypatch.setattr(laststand, "is_terminal", lambda stream: True)
+    monkeypatch.setattr(laststand, "agree", lambda text: True)
+    job = '[job.{0}]\nitems = ["a", "b"]\nprompt = "Look at {{1}}."\nvalue = 50\n'
+    roots = [sized(tmp_path, name, count, **{"laststand.toml": job.format(name)})
+             for name, count in (("one", 1), ("two", 2), ("three", 3))]
+    assert call(capsys, "scan", *roots)[0] == 0  # that is where somebody agrees
+    code, r, _ = ran(capsys, *roots, "-b", "2M", "--executor", "mock")
+    kinds = [{job["kind"] for job in one["jobs"]} & {"one", "two", "three"} for one in r["repositories"]]
+    assert code == 0 and kinds == [{"one"}, {"two"}, {"three"}]
+
+
+def test_no_other_run_can_use_any_of_them_until_all_is_over(tmp_path, capsys, monkeypatch, turns):
+    one, two, three = (sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2), ("three", 3)))
+    work = laststand.Run.work
+
+    def other_run(self):
+        for root in one, two:
+            with pytest.raises(RuntimeError, match="another laststand run"), laststand.run_lock(root):
+                pass
+        work(self)
+    monkeypatch.setattr(laststand.Run, "work", other_run)
+    with laststand.run_lock(three):
+        code, r, _ = ran(capsys, one, two, three, "-b", "2M", "--executor", "mock")
+    assert code == 0 and [turn.name for turn in turns] == ["one", "two"]  # it was out before anybody agreed
+    assert [out["repo"] for out in r["left_out"]] == [str(three)] and "another laststand run" in r["left_out"][0]["why"]
+    with laststand.run_lock(one), laststand.run_lock(two):
+        pass
+
+
+def test_one_whose_tests_nobody_has_agreed_to_is_left_out(tmp_path, capsys, monkeypatch, turns):
+    one, two = sized(tmp_path, "one", 1), sized(tmp_path, "two", 2)
+    monkeypatch.setattr(laststand, "find_tests", lambda s: ("make check", "the Makefile", "check:") if s.root == str(
+        one) else ("", "", ""))
+    Team(monkeypatch, work=todo)
+    code, r, _ = ran(capsys, one, two, "-b", "2M", "--only", "todo")
+    assert code == 0 and [turn.name for turn in turns] == ["two"]
+    why = r["left_out"][0]["why"]  # options would be for the other one as well
+    assert "nobody has agreed to run `make check`" in why and "--test" not in why and "--no-test" not in why
+    assert ('\nWrite test = "make check" into its laststand.toml, below [settings], and agree to that once, in a '
+            "terminal, or go without: then write test = false, ") in why
+    write(one, "laststand.toml", '[settings]\ntest = "make check"\n')
+    monkeypatch.setattr(laststand, "is_terminal", lambda stream: True)
+    monkeypatch.setattr(laststand, "agree", lambda text: "make check" in text)
+    assert call(capsys, "scan", one, two)[0] == 0
+    monkeypatch.setattr(laststand, "is_terminal", lambda stream: False)
+    _, plan, _ = planned(capsys, one, two, "-b", "2M", "--only", "todo", "--again")
+    assert [found["test"] for found in plan["repositories"]] == ["make check", ""] and plan["left_out"] == []
+
+
+def test_what_starts_afterwards_starts_once(tmp_path, capsys, monkeypatch):
+    roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))]
+    script, seen = tmp_path / "after.py", tmp_path / "seen.jsonl"
+    script.write_text("import json, os\nseen = {k: v for k, v in os.environ.items() if k.startswith('LASTSTAND_')}\n"
+                      f"with open({str(seen)!r}, 'a') as fh:\n    print(json.dumps([seen, os.getcwd()]), file=fh)\n")
+    Team(monkeypatch, work=lambda folder, *args: "two" in str(folder) and todo(folder, *args) or None)
+    monkeypatch.chdir(tmp_path)
+    call(capsys, "run", *roots, "-b", "2M", "--yes", "--only", "todo", "--after-run", f'"{sys.executable}" "{script}"')
+    [[env, folder]] = [json.loads(line) for line in seen.read_text().splitlines()]
+    states, stamps = [laststand.state_dir(root) for root in roots], [records(root)[0]["stamp"] for root in roots]
+    assert env["LASTSTAND_REPORT"].split("\n") == [
+        str(state / f"report-{stamp}.md") for state, stamp in zip(states, stamps, strict=True)]
+    assert env["LASTSTAND_RECORD"].split("\n") == [
+        str(state / f"run-{stamp}.json") for state, stamp in zip(states, stamps, strict=True)]
+    assert env["LASTSTAND_BRANCH"].split("\n") == ["", *branches(roots[1])] and env["LASTSTAND_EXIT"] == "0"
+    assert env["LASTSTAND_SUMMARY"] == ("0 verified, 3 unverified, 0 parked, 2 without a change in 2 repositories, "
+                                        "100.0k tokens of 2.0M tokens spent")
+    assert laststand.Path(folder).samefile(tmp_path)

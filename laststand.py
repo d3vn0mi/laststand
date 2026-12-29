@@ -2722,6 +2722,11 @@ class Bench:
         self.spoilt = True  # the dependencies have to be copied, again if need be
         self.lost = False  # this copy cannot be used any more
 
+    def leave(self) -> None:
+        """Delete the copy. Whoever needs one again gets a new one."""
+        drop_worktree(self.root, self.copy.path)
+        self.lost = True
+
     def furnish(self) -> None:
         """Copy the installed dependencies from the checkout. A link would be quicker, but the command may install or
         generate something, and through a link that would change the user's files."""
@@ -2921,6 +2926,7 @@ class Run:
         self.reserve = budget.total * MODES[mode]["reserve"]
         self.tip, self.branch = s.base, ""  # the newest commit of this run, and the branch that leads to it
         self.max_commits, self.made = max_commits, []  # the jobs that have made a commit, in the order of the commits
+        self.at_most = f"a run makes at most {many(max_commits, 'commit')}"
         self.closed = ""  # why no more editing job starts. The review of the commits has begun then
         self.planned: int | None = None  # how many more commits the last plan was going to make
         self.has_tests = bool(s.tests or s.absent_tests)
@@ -2936,6 +2942,9 @@ class Run:
         self.log: list = []
         self.notes: list = []
         self.stop, self.code = "", 0  # why no other job starts, and the exit code
+        self.over = ""  # the same, if it goes for all that the same login pays for
+        self.crash: BaseException | None = None
+        self.prepared = False
         self.pool = ThreadPoolExecutor(workers + 1)  # one for the tests
 
     @property
@@ -2967,11 +2976,27 @@ class Run:
                 self.notes.append(f"an earlier run was killed and has left changes{said}")
                 self.say(f"  {self.notes[-1]}")
 
-    def work(self) -> None:
-        """Keep as many jobs at work as allowed, until none is left that can start."""
+    def prepare(self) -> None:
+        """What comes before the first job. It costs nothing."""
+        self.prepared = True
         self.rescue()
         if self.s.test and not self.mock and any(t.write for t in self.pending.values()):
             self.set_up_tests()
+
+    def wait_for_turn(self) -> None:
+        """Other repositories come first. Until then this one needs no copy, which can be big with its dependencies."""
+        if self.bench:
+            self.bench.leave()
+
+    def take_turn(self, deadline: float | None, max_commits: int, at_most: str) -> None:
+        """What one of several may spend is known only now. Its budget says so already."""
+        self.reserve = self.budget.total * MODES[self.mode]["reserve"]
+        self.deadline, self.max_commits, self.at_most = deadline, max_commits, at_most
+
+    def work(self) -> None:
+        """Keep as many jobs at work as allowed, until none is left that can start."""
+        if not self.prepared:
+            self.prepare()
         waiting = False  # nothing else can start before a job has ended
         while True:
             self.land()
@@ -2999,7 +3024,8 @@ class Run:
             self.halt("interrupted", 130, "interrupted")
         for job in self.running:
             if job.live.over:
-                self.halt(f"stopped: {job.live.over}", 1, job.live.over)
+                self.over = job.live.over
+                self.halt(f"stopped: {self.over}", 1, self.over)
 
     def no_more(self, stop: str, code: int) -> None:
         """Start no other job. The first reason for that is the one to report."""
@@ -3041,7 +3067,7 @@ class Run:
         self.planned = sum(t.write for t, _ in picks)
         editing = editing or self.planned
         why = ("deadline reached" if late else
-               f"a run makes at most {many(self.max_commits, 'commit')}, unless --max-commits says otherwise"
+               f"{self.at_most}, unless --max-commits says otherwise"
                if room <= 0 and wanted else
                "nothing left that fits the remaining budget" if todo else "all jobs done")
         if not (self.closed or editing) and any(t.kind == "commits" for t, _ in picks):
@@ -3164,6 +3190,7 @@ class Run:
             self.calib.record(ts=self.stamp, kind=task.kind, model=job.opt.model, est=base_tokens(task),
                               tokens=res.tokens, usd=res.usd, ok=res.ok, seconds=round(res.seconds, 1))
         if res.outage:  # the CLI has already retried: every other job would fail the same way
+            self.over = self.over or res.error
             self.no_more(f"stopped: {res.error}", 1)
 
     def land(self) -> None:
@@ -3290,8 +3317,8 @@ class Run:
             return
         if said := quoted("\n".join([line for line in trial.said.splitlines() if line.strip()][-15:])):
             self.say(said)
-        self.say(f"{advice}Name another command with --test, or go without: with --no-test, nothing checks what the "
-                 "jobs change.")
+        self.say(f"{advice}Name another command, with --test or as `test` in laststand.toml, or go without: with "
+                 "--no-test, nothing checks what the jobs change.")
         self.no_more(f"needs setup: {problem}", 2)
 
     def try_out(self, job: Job) -> Trial:
@@ -3446,6 +3473,27 @@ class Run:
         for path in {*copies_in(self.state / "work"), *copies_in(self.state / "bench")}.difference(self.spared):
             drop_worktree(self.root, path)  # also those of runs that were killed
 
+    def attempt(self, step) -> None:
+        """Do this. If something goes wrong that nobody has thought of, clean up and write the report first: end() has
+        the rest."""
+        try:
+            step()
+        except BaseException as e:
+            self.crash, self.stop, self.code = e, f"crashed: {type(e).__name__}: {e}", 1
+
+    def end(self, over=None) -> dict:
+        """Clean up, however it has ended. Returns the record. `over` gets that as well, even if a mistake of ours has
+        ended the run. That is raised in the end: its traceback helps to find it."""
+        self.close()
+        if not self.code and not any(j["status"].startswith("ok") for j in self.log):
+            self.code = 1  # nothing was delivered
+        record = self.save(self.stop, self.code)
+        if over:
+            over(record)
+        if self.crash is not None and not isinstance(self.crash, (RuntimeError, OSError)):
+            raise self.crash
+        return record
+
     def save(self, stop: str, code: int) -> dict:
         """The run record and the report. Written after every job: even a killed run leaves them."""
         budget = self.budget
@@ -3468,12 +3516,15 @@ AFTER_RUN = 300  # so many seconds the command may take that starts when a run i
 
 def call_afterwards(command: str, root: Path, r: dict, budget: Budget) -> str:
     """Start the command that the user wants when a run is over. Returns what to say about it, if there is anything."""
-    report = Path(r["report"])
+    runs = r.get("repositories", [r])  # one, or those of a call that is about several: then there is a line for each
+    reports, brought = [Path(run["report"]) for run in runs], in_all(runs) if runs != [r] else counts(r["jobs"])
     env = os.environ | {
         # Only words of ours: cmd, on Windows, would run what somebody else can put into a variable.
-        "LASTSTAND_SUMMARY": f"{counts(r['jobs'])}, {budget.fmt(r['spent'])} of {budget.fmt(r['budget'])} spent",
-        "LASTSTAND_REPORT": str(report), "LASTSTAND_RECORD": str(report.with_name(f"run-{r['stamp']}.json")),
-        "LASTSTAND_BRANCH": r["branch"], "LASTSTAND_EXIT": str(r["exit"])}
+        "LASTSTAND_SUMMARY": f"{brought}, {budget.fmt(r['spent'])} of {budget.fmt(r['budget'])} spent",
+        "LASTSTAND_REPORT": "\n".join(map(str, reports)),
+        "LASTSTAND_RECORD": "\n".join(str(report.with_name(f"run-{run['stamp']}.json"))
+                                      for run, report in zip(runs, reports, strict=True)),
+        "LASTSTAND_BRANCH": "\n".join(run["branch"] for run in runs), "LASTSTAND_EXIT": str(r["exit"])}
     until = time.monotonic() + AFTER_RUN
     try:
         p = subprocess.Popen(command, shell=True, cwd=root, env=env, stdin=subprocess.DEVNULL,
@@ -3497,23 +3548,11 @@ def call_afterwards(command: str, root: Path, r: dict, budget: Budget) -> str:
 
 
 def execute(*args, over=None, **options) -> dict:
-    """Do a Run, and clean up behind it however it ends. Returns its record. `over` gets that as well, even if a
-    mistake of ours has ended the run. That is raised in the end: its traceback helps to find it."""
-    run, crash = Run(*args, **options), None
+    """Do a Run, and clean up behind it however it ends. Returns its record, and `over` gets it: see Run.end()."""
+    run = Run(*args, **options)
     note_signals()
-    try:
-        run.work()
-    except BaseException as e:  # clean up and write the report first; re-raised below
-        crash, run.stop, run.code = e, f"crashed: {type(e).__name__}: {e}", 1
-    run.close()
-    if not run.code and not any(j["status"].startswith("ok") for j in run.log):
-        run.code = 1  # nothing was delivered
-    record = run.save(run.stop, run.code)
-    if over:
-        over(record)
-    if crash is not None and not isinstance(crash, (RuntimeError, OSError)):
-        raise crash
-    return record
+    run.attempt(run.work)
+    return run.end(over)
 
 
 def final_review(r: dict) -> dict:
@@ -3530,6 +3569,19 @@ def counts(jobs: list) -> str:
         if n := found.count(verdict):
             said.append(f"{n} {one if n == 1 else more}")
     return ", ".join(said)
+
+
+def in_all(runs: list) -> str:
+    """What the runs of a call for several repositories have brought together."""
+    worked = [r for r in runs if r["jobs"]]
+    return (f"{counts([job for r in worked for job in r['jobs']])} in {many(len(worked), 'repository')}" if worked else
+            "no job has started")
+
+
+def in_short(r: dict) -> str:
+    """What one of them has brought. What has gone wrong belongs to that."""
+    return ", ".join([counts(r["jobs"])] * bool(r["jobs"]) + [f"on branch {r['branch']}"] * bool(r["branch"])
+                     + [r["stop"]] * (":" in r["stop"] or not r["jobs"]))
 
 
 def legend(r: dict) -> str:
@@ -3784,6 +3836,14 @@ def as_typed(path: Path) -> str:
     """A path as the user would write it."""
     home = Path.home()
     return f"~/{path.relative_to(home).as_posix()}" if path.is_relative_to(home) else one_line(str(path))
+
+
+def in_a_command(path: Path) -> str:
+    """A path that can be copied into a command line."""
+    if WINDOWS:
+        return f'"{path}"' if " " in str(path) else str(path)
+    typed = as_typed(path)
+    return typed if re.fullmatch(r"~?[\w./+-]+", typed, re.A) else shlex.quote(str(path))
 
 
 def own_file() -> str:
@@ -4625,12 +4685,13 @@ def act(typed: dict, roots: list) -> tuple[int, dict]:
         return (clean_in_turn(roots, typed["all"], typed["yes"]) if len(roots) > 1 else
                 clean(root, typed["all"], typed["yes"]))
     ask = agree if is_terminal(sys.stdin) and is_terminal(sys.stdout) else None
-    if len(roots) > 1:
-        with contextlib.ExitStack() as locks:
-            return Several(typed, roots, ask, locks).do()
-    args = what_counts(typed, root, ask)
-    plan = None
+    plan: Plan | Several | None = None
     try:
+        if len(roots) > 1:
+            with contextlib.ExitStack() as locks:
+                plan = Several(typed, roots, ask, locks)
+                return plan.do()
+        args = what_counts(typed, root, ask)
         with run_lock(root) if args.cmd == "run" else contextlib.nullcontext():
             plan = Plan(args, root)
             return command(plan)
@@ -4639,6 +4700,7 @@ def act(typed: dict, roots: list) -> tuple[int, dict]:
             plan.afterwards()
 
 
+BELL = "\a"  # it is over
 REPLANNED = ("After each job the rest is planned again with the real spend: jobs can move, be skipped or change "
              "model.\nA job that is not listed here never runs.")
 
@@ -4770,12 +4832,16 @@ class Plan:
         if not (args.yes or somebody_is_here()):  # before --smart spends anything
             raise NoStart("nobody is here to agree to what this costs. To run it without a question, add --yes")
         if args.yes and self.told and not self.mock:  # nobody reads the question that says all this
-            problem, way = self.told, "Name the command with --test"
+            problem, way, none = self.told, "Name the command with --test", "add --no-test"
             if self.s.test:  # it will run what the jobs have written. Only somebody who knows that can agree to it
                 problem = f"with --yes, nobody has agreed to run `{self.s.test}`, which laststand has found by"
                 way = f'Add --test "{self.s.test}"'
-            raise RuntimeError(f"{problem}\n{quoted(self.theirs)}\n{way}, or go without: then add --no-test, and "
-                               "nothing checks what the jobs change")
+            if not self.alone:  # those options would be for the others as well
+                way = (f"Write test = {json.dumps(self.s.test or '...', ensure_ascii=False)} into its laststand.toml, "
+                       "below [settings], and agree to that once, in a terminal")
+                none = "write test = false"
+            raise RuntimeError(f"{problem}\n{quoted(self.theirs)}\n{way}, or go without: then {none}, and nothing "
+                               "checks what the jobs change")
         if self.mock:
             return
         self.windows, self.paid = self.login.windows
@@ -4983,40 +5049,42 @@ class Plan:
         return self.args.yes or confirm(
             f"\nSpend up to {self.args.budget.fmt(self.capacity)} now, paid by {self.payer}{about}? [y/N] ")
 
-    def run(self) -> dict:
+    def deadline(self) -> float | None:
+        """When all has to be over that begins now."""
         args = self.args
+        return None if args.deadline is None else (self.began if args.yes else time.time()) + args.deadline
+
+    def terms(self, deadline: float | None) -> tuple[list, dict]:
+        """What the user has agreed to, as a Run takes it."""
+        args = self.args
+        return ([self.s, self.tasks, args.budget, self.calib, args.goal, self.models],
+                dict(mode=args.mode, executor=args.executor, task_timeout=args.task_timeout, workers=args.jobs,
+                     deadline=deadline, max_commits=args.max_commits,
+                     approved={t.id: self.allowed[t.id] for t, _ in self.picks + self.standby}))
+
+    def run(self) -> dict:
+        what, how = self.terms(self.deadline())
         say()
-        return execute(
-            self.s, self.tasks, args.budget, self.calib, args.goal, self.models, mode=args.mode,
-            executor=args.executor, over=self.over, task_timeout=args.task_timeout, workers=args.jobs,
-            deadline=(self.began if args.yes else time.time()) + args.deadline if args.deadline is not None else None,
-            max_commits=args.max_commits,
-            approved={t.id: self.allowed[t.id] for t, _ in self.picks + self.standby})
+        return execute(*what, over=self.over, **how)
 
     def over(self, r: dict) -> None:
         """Say what a run has brought, from its record."""
         budget, self.record = self.args.budget, r
         say(f"\ndone: {counts(r['jobs'])}")
         say(f"spent: {budget.fmt(r['spent'])} of {budget.fmt(r['budget'])} ({r['spent'] / r['budget']:.0%})")
-        if r["exit"] != 2:  # main() says so in the end
+        if r["exit"] != 2 or not self.alone:  # main() says so in the end
             say(ended(r))
         for note in r["notes"]:
             say(f"note: {note}")
         if r["branch"]:
-            say(f"changes: on branch {r['branch']}, to see with: git diff HEAD...{r['branch']}")
+            there = "" if self.alone else f" -C {in_a_command(self.root)}"
+            say(f"changes: on branch {r['branch']}, to see with: git{there} diff HEAD...{r['branch']}")
         if final_review(r):
             say(f"review of these commits: {state_dir(self.root) / final_review(r)['output']}")
-        say(f"report: {r['report']}" + ("\a" if sys.stdout.isatty() else ""))  # ring: it is over
+        say(f"report: {r['report']}" + BELL * (self.alone and sys.stdout.isatty()))
 
     def afterwards(self) -> None:
-        """Start what the user wants after a run. Whoever has interrupted it knows that it is over."""
-        command = self.args.after_run
-        if self.record and command and not HURRY:
-            problem = ("has not started: a run that it starts does not start it again"  # or there would be no end
-                       if "LASTSTAND_EXIT" in os.environ else
-                       call_afterwards(command, self.root, self.record, self.args.budget))
-            if problem:
-                say(f"note: `{command}` {problem}")
+        after(self.args.after_run, self.root, self.record, self.args.budget)
 
 
 class Several:
@@ -5032,7 +5100,9 @@ class Several:
         self.without: dict = {}  # repository -> why it is left out
         self.nothing = ""  # why there is nothing to run anywhere
         self.notes: list = []  # what is about all of them
-        login, places = Login(), {}
+        self.record: dict = {}  # once all is over
+        self.ended = ""  # why nothing else can be paid for
+        began, login, places = time.time(), Login(), {}
         for root in roots:
             name = as_typed(root)
             try:
@@ -5051,7 +5121,8 @@ class Several:
         self.args = self.plans[0].args  # what follows is the same for all: no repository can say anything about it
         self.budget = self.args.budget and replace(self.args.budget)  # spent: by all of them
         for plan in self.plans:
-            plan.calib, plan.alone = self.plans[0].calib, False  # what is measured in one counts in the others
+            plan.alone, plan.began = False, began
+            plan.calib = self.plans[0].calib  # what is measured in one counts in the others
 
     def some_are_left(self) -> None:
         """Or there is no use in going on. What is wrong with the call itself is wrong everywhere: it is said once."""
@@ -5092,7 +5163,10 @@ class Several:
         self.show()
         if self.args.cmd == "plan":
             return 0 if self.plans else 1, self.document()
-        raise RuntimeError("only `scan` and `plan` can take several repositories so far")
+        if not (self.plans and self.agreed()):
+            return 1, {}
+        r = self.run()
+        return r["exit"], r
 
     def show_scans(self) -> dict:
         documents = []
@@ -5165,7 +5239,11 @@ class Several:
             plan.show_notes(self.notes)
         self.notes += idle(plans, self.capacity)
         self.show_notes()
-        say(f"\n{REPLANNED} What one repository leaves over goes to those after it.")
+        say()
+        if not first.mock and any(plan.edits and plan.s.test for plan in plans):
+            say("First, the tests of all repositories run. Where they cannot judge the jobs, no job starts, and that "
+                "part of the budget is for the others.")
+        say(f"{REPLANNED} What one repository leaves over goes to those after it.")
 
     def document(self) -> dict:
         """All plans, for a program."""
@@ -5180,6 +5258,108 @@ class Several:
             deadline=args.deadline, seconds=sum(document["seconds"] for document in documents),
             paid_by=self.plans[0].payer if self.plans else "",
             problem=self.nothing or self.plans[0].problem, notes=self.notes)
+
+    def agreed(self) -> bool:
+        first, tested, edits = self.plans[0], 0, []
+        if self.args.yes:
+            return True
+        if not first.mock:
+            edits = [plan for plan in self.plans if plan.edits]
+            tested = sum(bool(plan.s.test) for plan in edits)
+        whose = "their tests" if tested == len(self.plans) else f"the tests of {tested} of them"
+        about = (f", and run {whose} on what the jobs write" if tested else
+                 ", without running any tests" if any(plan.told for plan in edits) else "")
+        return confirm(f"\nSpend up to {self.budget.fmt(self.capacity)} now, in {many(len(self.plans), 'repository')}, "
+                       f"paid by {first.payer}{about}? [y/N] ")
+
+    def run(self) -> dict:
+        """First the tests of all repositories, which cost nothing: if those of one cannot judge the jobs, its part is
+        for the others. Then the jobs, one repository after the other."""
+        deadline, runs, made, stop = self.plans[0].deadline(), {}, 0, ""
+        note_signals()
+        try:
+            for plan in self.plans:
+                if HURRY:
+                    break
+                put_back(plan.tables)
+                what, how = plan.terms(deadline)
+                run = runs[plan] = Run(*what, **how, say=headed(self.name(plan)))
+                run.attempt(run.prepare)
+                run.say = say
+                if run.stop:
+                    plan.record = runs.pop(plan).end()
+                    if not HURRY:
+                        say(f"note: without {as_typed(plan.root)}: {run.stop}")
+                else:
+                    run.wait_for_turn()
+            turns = list(runs)
+            while not (stop := self.no_more(deadline)) and turns:
+                plan = turns.pop(0)
+                put_back(plan.tables)
+                self.share(plan, turns, self.capacity, self.args.commits_in_all - made)
+                now, budget, before = time.time(), plan.args.budget, plan.args.budget.spent
+                run, time_left = runs[plan], None if deadline is None else (deadline - now) / (len(turns) + 1)
+                run.take_turn(None if deadline is None else now + time_left, plan.args.max_commits, plan.at_most)
+                say(f"\n{self.name(plan)}, with up to {budget.fmt(budget.left - run.reserve)}"
+                    + ("" if deadline is None else f", done in {span(time_left)} at most"))
+                run.attempt(run.work)
+                del runs[plan]
+                run.end(plan.over)
+                self.budget.spent += budget.spent - before
+                self.ended, made = run.over, made + len(run.made)
+        finally:
+            for run in runs.values():
+                run.close()
+        return self.over(stop)
+
+    def no_more(self, deadline: float | None) -> str:
+        """Why no other repository gets its turn, or ""."""
+        late = deadline is not None and time.time() >= deadline
+        return "interrupted" if HURRY else self.ended or "the deadline has come" * late
+
+    def over(self, stop: str) -> dict:
+        """Say what all runs have brought together. Returns their records, in one document."""
+        runs = [plan.record for plan in self.plans if plan.record]
+        self.without |= {plan.root: f"its turn has not come: {stop}" for plan in self.plans if not plan.record}
+        say()
+        for plan in self.plans if any(r["jobs"] for r in runs) else ():
+            say(f"{self.name(plan)}: {in_short(plan.record) if plan.record else self.without[plan.root]}")
+        codes, reasons, budget = {r["exit"] for r in runs}, {r["stop"] for r in runs}, self.budget
+        code = 130 if HURRY else 2 if codes == {2} else int(any(codes) or len(runs) < len(self.plans))
+        if code == 2:
+            stop = reasons.pop() if len(reasons) == 1 else (
+                "needs setup: the tests of none of these repositories can judge the jobs")
+        say(f"done: {in_all(runs)}")
+        say(f"spent: {budget.fmt(budget.spent)} of {budget.fmt(budget.total)} ({budget.spent / budget.total:.0%})"
+            + BELL * sys.stdout.isatty())
+        self.record = self.with_those_left_out(
+            repositories=runs, unit=budget.unit, budget=budget.total, spent=round(budget.spent, 4),
+            stop=stop or "all have had their turn", exit=code)
+        return self.record
+
+    def afterwards(self) -> None:
+        """Start what the user wants, once for all of them."""
+        after(self.args.after_run, Path.cwd(), self.record, self.budget)
+
+
+def headed(name: str):
+    """say(), with this line above the first one. If nothing gets said, it is not needed either."""
+    first = [f"\n{name}"]
+
+    def tell(text: str = "") -> None:
+        while first:
+            say(first.pop())
+        say(text)
+    return tell
+
+
+def after(command: str, folder: Path, record: dict, budget: Budget) -> None:
+    """Start what the user wants after a run. Whoever has interrupted it knows that it is over."""
+    if record and command and not HURRY:
+        problem = ("has not started: a run that it starts does not start it again"  # or there would be no end
+                   if "LASTSTAND_EXIT" in os.environ else call_afterwards(command, folder, record, budget))
+        if problem:
+            say(f"note: `{command}` {problem}")
 
 
 def command(plan: Plan) -> tuple[int, dict]:
