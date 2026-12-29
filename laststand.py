@@ -44,6 +44,7 @@ try:
     import fcntl
 except ImportError:  # Windows
     fcntl = None
+    import ctypes
     import msvcrt
 
 WINDOWS = os.name == "nt"
@@ -4393,16 +4394,28 @@ def confirm(question: str) -> bool:
     return answer(question) in ("y", "yes")
 
 
+def is_terminal(stream) -> bool:
+    """Whether somebody can type or read here. Windows says so of NUL as well, which is what a program gets that is
+    started without a window."""
+    if not (WINDOWS and stream.isatty()):
+        return stream.isatty()
+    try:
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno()))
+    except (OSError, ValueError, AttributeError):  # nobody knows
+        return True
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(ctypes.c_ulong())))
+
+
 def somebody_is_here() -> bool:
     """Whether there is anybody to answer a question, and to see it. What goes into a file, nobody sees. Behind a pipe,
     somebody can: with `| tee log`, for example."""
-    if not sys.stdin.isatty():
+    if not is_terminal(sys.stdin):
         return False
     try:
         kind = os.fstat(sys.stdout.fileno()).st_mode
     except (OSError, ValueError, AttributeError):  # nobody knows
         return True
-    return sys.stdout.isatty() or stat.S_ISFIFO(kind) or stat.S_ISSOCK(kind)
+    return is_terminal(sys.stdout) or stat.S_ISFIFO(kind) or stat.S_ISSOCK(kind)
 
 
 def agree(text: str) -> bool:
@@ -4470,7 +4483,7 @@ def act(typed: dict, root: Path) -> tuple[int, dict]:
         return 0, {}
     if typed["cmd"] == "clean":
         return clean(root, typed["all"], typed["yes"])
-    args = settings(typed, root, agree if sys.stdin.isatty() and sys.stdout.isatty() else None)
+    args = settings(typed, root, agree if is_terminal(sys.stdin) and is_terminal(sys.stdout) else None)
     if args.cmd != "scan" and not args.budget:
         raise RuntimeError("how much may this cost? Say so with --budget, such as -b 2M or -b '$5', or with "
                            f"budget in {own_file()}")

@@ -151,7 +151,7 @@ def test_the_question_comes_last(shop, capsys, monkeypatch):
     assert 'note: no file here matches "nope" (--focus)' in lines and capsys.readouterr().out == ""
 
 
-def test_nobody_has_to_hurry_to_read_a_plan(shop, monkeypatch):
+def test_nobody_has_to_hurry_to_read_a_plan(shop, monkeypatch, capsys):
     """The time for the run begins with the answer."""
     answered, given, real = [], {}, laststand.execute
 

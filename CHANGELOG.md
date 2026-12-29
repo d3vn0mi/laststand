@@ -15,6 +15,11 @@ settled.
   well, and the question says how many commits are nowhere else.
   [Cleaning up](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#cleaning-up) has the rules (#4).
 
+### Fixed
+
+- On Windows, laststand took `NUL` for a terminal with somebody in front of it. A run without `--yes` that is started
+  that way, by a script for example, now ends with exit code 2 before `--smart` spends anything, as it does elsewhere.
+
 ## [0.2.2] - 2026-12-29
 
 ### Changed
