@@ -15,7 +15,7 @@ repository with tests needs `--test` or `--no-test` as well, and what a `laststa
 | Exit code | Meaning |
 |---|---|
 | `0` | The run has delivered something. For the other commands: there is something to show |
-| `1` | It has delivered nothing, or an outage, a limit or a crash has stopped it. Or it has not begun: there was nothing to do, the budget is too small for any job, or somebody has said no |
+| `1` | It has delivered nothing, or an outage, a limit or a crash has stopped it, or its report could not be completed. Or it has not begun: there was nothing to do, the budget is too small for any job, or somebody has said no |
 | `2` | No job has started. The last line of stderr that begins with `error: ` says why: a mistake in an option or in a settings file, tests that fail already, a limit that is reached, another run in the same repository |
 | `130` | Somebody has interrupted it |
 
@@ -137,7 +137,7 @@ If you name several, there is one document about all of them, even if only one i
 | Name | Meaning |
 |---|---|
 | `version` | Of laststand |
-| `repositories` | A list with a document for each, as described above, in the order of their turns |
+| `repositories` | A list with a document for each, as described above, in the order of their turns. If the turn of one has not come, its `jobs` are empty, and `stop` says why |
 | `left_out` | Those without one: `repo`, and `why` |
 
 `plan` adds `mode`, `unit`, `budget`, `reserve`, `may_spend`, `planned`, `deadline`, `seconds`, `paid_by`, `problem`

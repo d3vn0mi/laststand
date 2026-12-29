@@ -916,7 +916,9 @@ def test_what_ends_one_login_does_not_end_the_others(four, capsys, paid, turns, 
     paid.work = work
     code, r, _ = ran(capsys, *four, "-b", "2M", "-j", "1")
     assert code == r["exit"] == 1 and [turn.name for turn in turns] == ["one", "two", "three"]
-    assert r["left_out"] == [{"repo": str(four[3]), "why": f"its turn has not come: {why}"}] and r["stop"] == why
+    last = r["repositories"][3]
+    assert (last["repo"], last["jobs"], last["stop"]) == (str(four[3]), [], f"its turn has not come: {why}")
+    assert r["left_out"] == [] and r["stop"] == why
     assert turns[2].may == pytest.approx(1_900_000 - sum(one["spent"] for one in r["repositories"][:2]))  # all of it
     out = call(capsys, "run", *four, "-b", "2M", "--yes", "--again")[1]
     assert f"\nrepository 4 of 4: {four[3]}, paid by {TEAM}: its turn has not come: {why}\n" in out
@@ -943,8 +945,10 @@ def test_a_login_can_come_to_its_limit_while_the_jobs_are_scored(four, capsys, p
             live.over = laststand.LIMIT
             return Result(False, 100, 0.01, error=laststand.LIMIT, outage=True)
     paid.work = work
-    code, r, _ = ran(capsys, *four, "-b", "2M", "--smart")
+    code, r, err = ran(capsys, *four, "-b", "2M", "--smart")
     assert code == 0 and [one["repo"] for one in r["repositories"]] == [str(four[0]), str(four[2])]
+    [first, *_] = re.findall(r"^plan: .* of the (\S+ tokens) that", err.split("\nrepository 1 of 2")[1], re.M)
+    assert first == "950.0k tokens"  # half of all, since only two are left
     assert r["left_out"] == [{"repo": str(root), "why": f"{laststand.LIMIT}. No job was started"}
                              for root in (four[1], four[3])]
     asked = ["", "work", "", "work"] if last == "four" else ["", "work", ""]

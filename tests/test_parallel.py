@@ -677,13 +677,14 @@ def test_the_user_is_told_where_the_work_is_even_if_no_report_can_be_written(rep
     def full(*_, **__):
         raise OSError(28, "No space left on device")
     Team(monkeypatch, 1, lambda folder, prompt, live: write(folder, "w.py"))
-    with monkeypatch.context() as during, pytest.raises(OSError, match="No space left"):
+    with monkeypatch.context() as during:
         during.setattr(laststand.Worktree, "git", lambda self, *args, **options: full() if args[0] == "diff-index"
                        else git(self, *args, **options))
         during.setattr(Path, "write_text", full)
-        run(repo, calib, edits("a", "b"), 1, say=said.append)
+        r = run(repo, calib, edits("a", "b"), 1, say=said.append)
     [copy] = laststand.state_dir(repo).glob("work/*")
     assert (copy / "w.py").exists() and any(str(copy) in line for line in said)
+    assert r["exit"] == 1 and "the report could not be completed: [Errno 28] No space left" in r["notes"][-1]
 
 
 def test_a_copy_that_cannot_be_made_does_not_end_the_jobs_at_work(repo, calib, monkeypatch):

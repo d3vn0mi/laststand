@@ -397,7 +397,8 @@ left to use it.
 
 **What you type is for all of them**, `--test` and `--task` as well. What differs belongs in the
 [`laststand.toml`](settings.md) of each, such as its command for the tests. What stands in there says nothing about
-the others.
+the others. Only what its jobs have really cost does: estimates go by [all jobs on this machine](#learning), wherever
+they have run.
 
 **What is wrong with one only leaves out that one**, and a note says why: it is no git repository, another run is
 using it, there is a mistake in its settings, or nothing to do. Of two folders that belong to the same repository,
