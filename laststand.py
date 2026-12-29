@@ -3762,10 +3762,15 @@ MODEL = {"price": "dollars for a million input tokens, from 0.001 to 1,000,000",
 MODEL_NAME = re.compile(r"[a-z0-9][\w.:/@-]{0,199}(\[1m\])?", re.I | re.A)  # it goes to a command line
 
 
+def as_typed(path: Path) -> str:
+    """A path as the user would write it."""
+    home = Path.home()
+    return f"~/{path.relative_to(home).as_posix()}" if path.is_relative_to(home) else one_line(str(path))
+
+
 def own_file() -> str:
-    """The user's own settings file, as they would write it."""
-    path, home = HOME / "config.toml", Path.home()
-    return f"~/{path.relative_to(home).as_posix()}" if path.is_relative_to(home) else str(path)
+    """The user's own settings file."""
+    return as_typed(HOME / "config.toml")
 
 
 def not_here(name: str) -> str:
@@ -4390,12 +4395,13 @@ def command_line() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd")
     text = "say who pays, how much of the plan is used, and what fits that (free). The same as no command at all"
     machine = "one JSON document on stdout, for a program. What is for people goes to stderr"
+    which = "the repository, or several of them (default: the current folder)"
     sub.add_parser("status", help=text, description=text).add_argument("--json", action="store_true", help=machine)
     for name, text in (("scan", "list every job that could be done here (free)"),
                        ("plan", "show what a budget would buy (free, unless --smart is on)"),
                        ("run", "show the plan, ask, then run it with Claude Code")):
         p = sub.add_parser(name, help=text, description=text, argument_default=argparse.SUPPRESS)
-        p.add_argument("repo", nargs="?", default=".", help="the repository (default: the current folder)")
+        p.add_argument("repo", nargs="*", default=["."], help=which)
         if name != "scan":
             p.add_argument("-b", "--budget", help="tokens (2M, 500k) or dollars ($5, 5$, 5usd). Needed, unless your "
                                                   "own settings have one")
@@ -4450,7 +4456,7 @@ def command_line() -> argparse.ArgumentParser:
             p.add_argument("-y", "--yes", action="store_true", help="do not ask before spending")
     text = "list what earlier runs have left behind here, ask, then remove it"
     p = sub.add_parser("clean", help=text, description=text)
-    p.add_argument("repo", nargs="?", default=".", help="the repository (default: the current folder)")
+    p.add_argument("repo", nargs="*", default=["."], help=which)
     p.add_argument("--all", action="store_true", help="also what may still wait for you: work that is in no other "
                                                       "branch, and the reports and patches of the last week")
     p.add_argument("-y", "--yes", action="store_true", help="do not ask before removing")
@@ -4519,24 +4525,31 @@ def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):  # a console that cannot show a character shows "?"
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(errors="replace")
-    typed = vars(command_line().parse_args(argv))
+    parser = command_line()
+    found, more = parser.parse_known_args(argv)
+    typed = vars(found)
+    names = typed.pop("repo", ".")
+    # argparse only takes those repositories that stand side by side. The others may come after an option.
+    if more and (isinstance(names, str) or any(name.startswith("-") for name in more)):
+        parser.error(f"unrecognized arguments: {' '.join(more)}")
 
     for name in GIT_CALLER:
         os.environ.pop(name, None)
     # The CLI can be a script that starts `node`. Windows would look for that in the repository first.
     os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
 
-    root = Path(typed.pop("repo", ".")).resolve()
-    if not root.is_dir():
-        say(f"error: {root} is not a directory", sys.stderr)
-        return 2
+    roots = [Path(name).resolve() for name in ([names] if isinstance(names, str) else [*names, *more])]
+    for root in roots:
+        if not root.is_dir():
+            say(f"error: {root} is not a directory", sys.stderr)
+            return 2
     # With --json, stdout is for the document alone, and all that is for people goes where the errors go. So somebody
     # can still read the plan and answer the question, while a program reads the result.
     code, found, only = 0, {}, typed.pop("json", False)
     with contextlib.redirect_stdout(sys.stderr) if only else contextlib.nullcontext():
         try:
             with stoppable():
-                code, found = act(typed, root)
+                code, found = act(typed, list(dict.fromkeys(roots)))
                 if code == 2:  # the tests fail already
                     raise RuntimeError(found["stop"])
         except KeyboardInterrupt:  # before the first job; during one, execute() handles it
@@ -4551,8 +4564,9 @@ def main(argv=None) -> int:
     return code
 
 
-def act(typed: dict, root: Path) -> tuple[int, dict]:
+def act(typed: dict, roots: list) -> tuple[int, dict]:
     """Do what has been typed. Returns the exit code, and what there is to know about it, for a program."""
+    root = roots[0]
     if typed["cmd"] in (None, "status"):
         return 0, status()
     if typed["cmd"] == "init":
@@ -4560,10 +4574,11 @@ def act(typed: dict, root: Path) -> tuple[int, dict]:
         return 0, {}
     if typed["cmd"] == "clean":
         return clean(root, typed["all"], typed["yes"])
-    args = settings(typed, root, agree if is_terminal(sys.stdin) and is_terminal(sys.stdout) else None)
-    if args.cmd != "scan" and not args.budget:
-        raise RuntimeError("how much may this cost? Say so with --budget, such as -b 2M or -b '$5', or with "
-                           f"budget in {own_file()}")
+    ask = agree if is_terminal(sys.stdin) and is_terminal(sys.stdout) else None
+    if len(roots) > 1:
+        with contextlib.ExitStack() as locks:
+            return Several(typed, roots, ask, locks).do()
+    args = what_counts(typed, root, ask)
     plan = None
     try:
         with run_lock(root) if args.cmd == "run" else contextlib.nullcontext():
@@ -4572,6 +4587,15 @@ def act(typed: dict, root: Path) -> tuple[int, dict]:
     finally:  # only now the next run can start here. That may be just what the user wants
         if plan:
             plan.afterwards()
+
+
+def what_counts(typed: dict, root: Path, ask) -> argparse.Namespace:
+    """settings(), with a budget if that is needed."""
+    args = settings(typed, root, ask)
+    if args.cmd != "scan" and not args.budget:
+        raise RuntimeError("how much may this cost? Say so with --budget, such as -b 2M or -b '$5', or with "
+                           f"budget in {own_file()}")
+    return args
 
 
 class Plan:
@@ -4602,6 +4626,7 @@ class Plan:
         if len(s.unused) > 5:
             self.notes.append(f"the same goes for {len(s.unused) - 5} more of these patterns")
         self.past = Past(s, again=args.again)
+        self.tables = tables()  # those that settings() has filled for this repository
 
     def find(self) -> None:
         self.notes += find_targets(self.s, min(LIST_TIME, self.args.task_timeout),
@@ -4911,6 +4936,62 @@ class Plan:
                        call_afterwards(command, self.root, self.record, self.args.budget))
             if problem:
                 say(f"note: `{command}` {problem}")
+
+
+class Several:
+    """What a call does that is about several repositories. Each has a plan of its own, as if it was the only one. What
+    is wrong with one of them only leaves out that one."""
+
+    def __init__(self, typed: dict, roots: list, ask, locks: contextlib.ExitStack):
+        """`locks` keeps other runs out of these repositories until all is over."""
+        self.plans: list = []
+        self.without: dict = {}  # repository -> why it is left out
+        places: dict = {}
+        for root in roots:
+            name = as_typed(root)
+            try:
+                if (first := places.setdefault(state_dir(root), name)) != name:  # or it would do the same jobs twice
+                    raise RuntimeError(f"it belongs to the same repository as {first}, and needs a call of its own")
+                args = what_counts(typed, root, ask and (lambda text, name=name: ask(f"repository: {name}\n\n{text}")))
+                if args.cmd == "run":
+                    locks.enter_context(run_lock(root))
+                plan = Plan(args, root)
+                if not plan.s.is_git:
+                    raise RuntimeError("it is not a git repository with at least one commit")
+                self.plans.append(plan)
+            except (RuntimeError, OSError) as e:
+                self.without[root] = str(e)
+        if not self.plans:
+            said = list(dict.fromkeys(self.without.values()))  # what is wrong with the call itself is wrong everywhere
+            raise RuntimeError(said[0] if len(said) == 1 else "\n".join([
+                "none of these repositories can be used", *self.left_out()]))
+
+    def left_out(self) -> list:
+        return [f"without {as_typed(root)}: {why}" for root, why in self.without.items()]
+
+    def in_turn(self):
+        """The plans, one after the other, each with the tables of its repository."""
+        for number, plan in enumerate(self.plans, 1):
+            put_back(plan.tables)
+            yield plan, f"repository {number} of {len(self.plans)}: {as_typed(plan.root)}"
+
+    def do(self) -> tuple[int, dict]:
+        """Returns the exit code, and what there is to know about it, for a program."""
+        if self.plans[0].args.cmd != "scan":
+            raise RuntimeError("only `scan` can take several repositories so far")
+        documents = []
+        for plan, name in self.in_turn():
+            say(("\n" if documents else "") + name)
+            documents.append(plan.show_scan())
+        if self.without:
+            say()
+        for line in self.left_out():
+            say(f"note: {line}")
+        return 0, self.document(documents)
+
+    def document(self, repositories: list, **more) -> dict:
+        return dict(version=VERSION, repositories=repositories, **more,
+                    left_out=[dict(repo=str(root), why=why) for root, why in self.without.items()])
 
 
 def command(plan: Plan) -> tuple[int, dict]:
