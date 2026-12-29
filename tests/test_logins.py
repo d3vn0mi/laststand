@@ -15,7 +15,7 @@ import pytest
 import test_several
 from laststand import Result
 
-from conftest import NORMAL, PLAN_LOGIN, REAL_CLAUDE_CLI, REAL_RUN_CLAUDE, answer_auth, records, sh, write
+from conftest import NORMAL, PLAN_LOGIN, REAL_CLAUDE_CLI, REAL_RUN_CLAUDE, answer_auth, ctrl_c, records, sh, write
 from test_several import a_repo, call, planned, ran, sized
 from test_settings import ours, theirs
 
@@ -503,6 +503,18 @@ def test_a_copy_of_another_repository_is_a_part_of_the_folder_as_well(code, caps
 
 
 @pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
+def test_a_git_folder_can_be_a_link(code, capsys, states):
+    """Some tools do that, for a second checkout. Then this one comes from there as well."""
+    shop, place = a_repo(code / "work", "shop"), code / "plain" / "again"
+    place.mkdir(parents=True)
+    (place / ".git").symlink_to(shop / ".git", target_is_directory=True)
+    write(place, "src/app.py", "x = 1\n" * 60)
+    ours(table("work", code / "work"))
+    assert who(capsys, place) == TEAM
+    assert who(capsys, place.parent).startswith(f"[login.work] pays for {place}, and that is only a part of ")
+
+
+@pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
 def test_a_part_can_be_named_through_a_link(code, capsys, states):
     mono, plain, link = a_repo(code, "mono", **{"client/app.py": "x = 1\n"}), code / "plain", code / "link"
     write(plain, "client/app.py", "x = 1\n")
@@ -780,6 +792,34 @@ def test_the_question_names_all_that_pay(four, capsys, monkeypatch, states):
     assert second.startswith(f"{TEAM}\n  Current session: 30% used, ")
 
 
+def test_what_to_do_about_an_api_account_is_not_a_part_of_the_question(four, capsys, monkeypatch, states):
+    """"...to use it, unset the key and your Claude team plan (work)?" """
+    questions, key = [], "an API account, billed per token (key from /login managed key)"
+    states["who "] = f"{key}. Your Claude plan is not used", ""
+    monkeypatch.setattr(laststand, "somebody_is_here", lambda: True)
+    monkeypatch.setattr(laststand, "confirm", lambda question: questions.append(question))
+    out = call(capsys, "run", *four, "-b", "2M")[1]
+    assert out.count("Your Claude plan is not used") == 1 and f"\npaid by: {key}. Your Claude plan is not used\n" in out
+    assert f"\nrepository 1 of 4: {four[0]}, paid by {key}\n" in out
+    call(capsys, "run", four[0], "-b", "2M")
+    assert [question.partition(" now, ")[2] for question in questions] == [
+        f"in 4 repositories, paid by {key} and {TEAM}? [y/N] ", f"paid by {key}? [y/N] "]
+    assert planned(capsys, *four, "-b", "2M")[1]["paid_by"] == f"{key} and {TEAM}"
+
+
+def test_a_plan_says_for_which_ones_nobody_would_pay_yet(four, capsys, states):
+    states["who work"] = "", OUT
+    out = call(capsys, "plan", *four, "-b", "2M")[1]
+    assert f"\npaid by: {MAX}\npaid by: nobody yet: {OUT}\n" in out
+    nobody = "nobody yet ([login.work])"
+    assert re.findall(r"\nrepository \d of 4: (.*)", out) == [
+        f"{root}, paid by {payer}" for root, payer in zip(four, (MAX, nobody, MAX, nobody), strict=True)]
+    _, plan, _ = planned(capsys, *four, "-b", "2M")
+    assert (plan["paid_by"], plan["problem"]) == (MAX, OUT)
+    out = call(capsys, "plan", four[1], four[3], "-b", "2M")[1]
+    assert out.count("paid by") == 1  # it goes for both
+
+
 @pytest.mark.parametrize("seed", range(8))
 def test_no_session_ever_starts_with_another_login(tmp_path, capsys, states, paid, seed):
     """Whatever the folders, the budget, and what the jobs cost."""
@@ -883,6 +923,36 @@ def test_a_login_can_come_to_its_limit_while_the_jobs_are_scored(four, capsys, p
     assert (code, err) == (2, f"error: {laststand.LIMIT}. No job was started\n") and "\nplan: " not in f"\n{out}"
 
 
+@pytest.mark.parametrize("of_work, last", [("one two", "one"), ("one two", "two"), ("one three", "one"),
+                                           ("one three", "three")])
+def test_once_a_login_has_ended_its_part_is_for_the_others(tmp_path, capsys, states, paid, turns, of_work, last):
+    """Wherever its repositories are in the queue, and whether they have their scores by then or not."""
+    roots = {name: sized(tmp_path, name, count) for count, name in enumerate(("one", "two", "three"), 1)}
+    ours(table("work", *(roots[name] for name in of_work.split())))
+    [other] = (root for name, root in roots.items() if name not in of_work.split())
+
+    def work(name, live):
+        if name == last:
+            live.over = laststand.LIMIT
+            return Result(False, 100, 0.01, error=laststand.LIMIT, outage=True)
+    paid.work = work
+    code, r, _ = ran(capsys, *roots.values(), "-b", "2M", "--smart")
+    assert code == 0 and [one["repo"] for one in r["repositories"]] == [str(other)]
+    assert r["left_out"] == [{"repo": str(roots[name]), "why": f"{laststand.LIMIT}. No job was started"}
+                             for name in of_work.split()]
+    assert r["paid_by"] == f"{TEAM} and {MAX}"  # the scores cost something as well
+    assert turns[0].may == pytest.approx(1_900_000, rel=0.001)  # all but what the scores have cost
+    out = call(capsys, "run", *roots.values(), "-b", "2M", "--smart", "--yes", "--again")[1]
+    if last != "three":  # by then, the one in the middle has its plan
+        assert len(set(re.findall(r"of the (\S+ tokens) that it may spend", out))) == 1
+
+
+def test_only_those_that_have_paid_are_said_to_have(four, capsys, paid):
+    paid.work = lambda name, live: ctrl_c(live)
+    code, r, _ = ran(capsys, *four, "-b", "2M", "-j", "1")
+    assert code == 130 and len(paid.sessions) == 1 and r["spent"] > 0 and r["paid_by"] == MAX
+
+
 def test_without_a_deadline_the_first_reset_of_all_logins_counts(four, capsys, monkeypatch, states, paid):
     monkeypatch.delitem(laststand.BUILT_IN["mode"]["burn"], "deadline")
     states.update({"": [window(10, 90.5)], "work": [window(20, 30.5)]})
@@ -923,7 +993,8 @@ def test_one_that_nobody_can_say_a_login_for_does_not_hold_up_the_others(four, c
     assert plan["problem"].startswith(why)
     out = call(capsys, "plan", *four, "-b", "2M", "--again")[1]
     assert f"\npaid by: {MAX}\npaid by: {TEAM}\npaid by: nobody yet: {why}" in out
-    assert f"\nrepository 2 of 4: {four[1]}, paid by {TEAM}\n" in out and f"\nrepository 3 of 4: {four[2]}\n" in out
+    assert f"\nrepository 2 of 4: {four[1]}, paid by {TEAM}\n" in out
+    assert f"\nrepository 3 of 4: {four[2]}, paid by nobody yet\n" in out
     ours(table("work", four[1], four[2] / "src", four[3] / "src"))
     out = call(capsys, "plan", *four, "-b", "2M", "--again")[1]
     assert out.count("\npaid by: nobody yet: [login.work] names ") == 2  # each has its own reason

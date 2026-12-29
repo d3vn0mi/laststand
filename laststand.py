@@ -2094,6 +2094,11 @@ def preflight(login: Login) -> tuple[str, str]:
     return ("", f"{what} would pay, and not a plan. [login.NAME] is only for plans") if login.name else (payer, "")
 
 
+def just_who(payer: str) -> str:
+    """Who pays, for the middle of a sentence: without what the user can do about it."""
+    return payer.partition(". ")[0]
+
+
 def at_time(then: float, now: float) -> str:
     """today at 19:00, tomorrow at 02:05, or on Sunday 3 January at 19:00: by the clock of the user."""
     then, now = datetime.fromtimestamp(then + 30), datetime.fromtimestamp(now)  # it can be a moment too early
@@ -2359,9 +2364,10 @@ def all_have(login: Login, root: Path, logins: list, named: list, paths) -> None
             raise RuntimeError(f"[login.{other.name}] names {as_typed(folder)}, and that is {why}. Name all of it, or "
                                "run laststand for each project in there")
     for place, folders, files in os.walk(root):
+        # With such a folder, a repository is at home here. With a file or a link, it can come from anywhere.
+        elsewhere = ".git" in files or ".git" in folders and os.path.islink(os.path.join(place, ".git"))
         folders[:] = [name for name in folders if name != ".git"]
-        # With such a folder, a repository is at home here. With a file of that name, it can come from anywhere.
-        if ".git" in files and (inside := Path(place)) != root:
+        if elsewhere and (inside := Path(place)) != root:
             other = login_for(inside, logins, [path / inside.relative_to(root) for path in paths])
             if other != login:
                 whose = f"[login.{other.name}]" if other.name else "your normal login"
@@ -5393,7 +5399,7 @@ class Plan:
             about = (f", and run `{one_line(self.s.test)}` on what the jobs write" if self.s.test
                      else ", without running any tests" if self.told else "")
         return self.args.yes or confirm(
-            f"\nSpend up to {self.args.budget.fmt(self.capacity)} now, paid by {self.payer}{about}? [y/N] ")
+            f"\nSpend up to {self.args.budget.fmt(self.capacity)} now, paid by {just_who(self.payer)}{about}? [y/N] ")
 
     def deadline(self) -> float | None:
         """When all has to be over that begins now."""
@@ -5448,6 +5454,7 @@ class Several:
         self.notes: list = []  # what is about all of them
         self.record: dict = {}  # once all is over
         self.ended: dict = {}  # login -> why it cannot pay for anything else
+        self.paid: dict = {}  # who has paid for something -> True
         began, logins, places = time.time(), {}, {}
         for root in roots:
             name = as_typed(root)
@@ -5481,36 +5488,42 @@ class Several:
         return [f"without {as_typed(root)}: {why}" for root, why in self.without.items()]
 
     def each(self, step) -> None:
-        """Do this with each plan, with the tables of its repository."""
+        """Do this with each plan, with the tables of its repository. If that ends a login, it is over for all that it
+        would pay for, wherever they are in the queue: nobody may count on them any more."""
         for plan in list(self.plans):
-            if plan.login in self.ended:
+            if plan not in self.plans:
                 continue
             put_back(plan.tables)
-            why = ""
+            why, those = "", [plan]
             try:
                 step(plan)
             except NoStart as e:
-                self.ended[plan.login] = str(e)
+                why = self.ended[plan.login] = str(e)
+                those = [other for other in self.plans if other.login == plan.login]
             except (RuntimeError, OSError) as e:
                 why = str(e)
             if why := why or plan.nothing:
-                self.leave_out(plan, why)
-        for plan in list(self.plans):  # also those that were through before that login has come to its limit
-            if plan.login in self.ended:
-                self.leave_out(plan, self.ended[plan.login])
-
-    def leave_out(self, plan: Plan, why: str) -> None:
-        self.plans.remove(plan)
-        self.without[plan.root] = why
+                for other in those:
+                    self.plans.remove(other)
+                    self.without[other.root] = why
 
     @property
     def payers(self) -> list:
-        return list(dict.fromkeys(plan.payer for plan in self.plans if plan.payer))
+        """All that would pay for something in these plans."""
+        return list(dict.fromkeys(just_who(plan.payer) for plan in self.plans if plan.payer))
 
     def name(self, plan: Plan) -> str:
         """Which one it is. If not all of them have the same login, that belongs to it."""
+        payer = just_who(plan.payer) or (
+            f"nobody yet ([login.{plan.login.name}])" if plan.login and plan.login.name else "nobody yet")
         return (f"repository {self.plans.index(plan) + 1} of {len(self.plans)}: {as_typed(plan.root)}"
-                + f", paid by {plan.payer}" * (len(self.payers) > 1 and bool(plan.payer)))
+                + f", paid by {payer}" * (len({plan.login for plan in self.plans}) > 1))
+
+    def charge(self, plan: Plan, spent: float) -> None:
+        """Take what this repository has cost from the budget of all."""
+        self.budget.spent += spent
+        if spent:
+            self.paid[just_who(plan.payer)] = True
 
     def do(self) -> tuple[int, dict]:
         """Returns the exit code, and what there is to know about it, for a program."""
@@ -5584,7 +5597,7 @@ class Several:
         try:
             plan.fill()
         finally:
-            self.budget.spent += plan.args.budget.spent  # by --smart
+            self.charge(plan, plan.args.budget.spent)  # by --smart
 
     def show(self) -> None:
         """All plans: first what goes for all of them, then a part for each, and in the end what is left to say."""
@@ -5675,7 +5688,7 @@ class Several:
                     + ("" if deadline is None else f", done in {span(time_left)} at most"))
                 run.attempt(run.work)
                 plan.over(runs.pop(plan).end())
-                self.budget.spent += budget.spent - before
+                self.charge(plan, budget.spent - before)
                 made += len(run.made)
                 if run.over:
                     self.ended[plan.login] = run.over
@@ -5714,7 +5727,7 @@ class Several:
         say(f"spent: {budget.fmt(budget.spent)} of {budget.fmt(budget.total)} ({budget.spent / budget.total:.0%})"
             + BELL * sys.stdout.isatty())
         self.record = self.with_those_left_out(
-            repositories=runs, paid_by=" and ".join(self.payers), unit=budget.unit, budget=budget.total,
+            repositories=runs, paid_by=" and ".join(self.paid), unit=budget.unit, budget=budget.total,
             spent=round(budget.spent, 4), stop=stop or "all have had their turn", exit=code)
 
     def afterwards(self) -> None:
