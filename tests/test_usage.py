@@ -283,7 +283,7 @@ def test_a_program_gets_the_windows_as_well(used, capsys):
          paid=True)
     code, out, _ = said(capsys, "status", "--json")
     assert code == 0 and json.loads(out) == {
-        "version": laststand.VERSION, "paid_by": PLAN, "paid_usage": True,
+        "version": laststand.VERSION, "paid_by": PLAN, "problem": "", "paid_usage": True, "logins": [],
         "next": "laststand run -b 2M --mode burn --deadline 79m", "windows": [
             {"name": "Current session", "kind": "session", "model": "", "used": 39, "resets": NOW.timestamp() + 4800},
             {"name": "Current week (all models)", "kind": "weekly_all", "model": "", "used": 81,
@@ -291,7 +291,8 @@ def test_a_program_gets_the_windows_as_well(used, capsys):
             {"name": "Current week (Fable)", "kind": "weekly_scoped", "model": "Fable", "used": 71, "resets": None}]}
     page = Path(laststand.__file__).with_name("docs").joinpath("scripts.md").read_text(encoding="utf-8")
     part = page.split("\n### `status`\n")[1].split("\n## ")[0]
-    assert set(re.findall(r"`([a-z_]+)`", part)) - {"true"} == {*json.loads(out), *json.loads(out)["windows"][0]}
+    assert set(re.findall(r"`([a-z_]+)`", part)) - {"true"} == {*json.loads(out), *json.loads(out)["windows"][0],
+                                                                "repos"}
 
 
 @pytest.mark.parametrize("problem", [OSError("no"), laststand.subprocess.TimeoutExpired("claude", 60)])

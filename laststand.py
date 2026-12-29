@@ -2205,11 +2205,19 @@ class Login:
 
     @functools.cached_property
     def windows(self) -> tuple[list, bool]:
-        return usage(self.who[0], self)
+        return usage(self.who[0], self) if self.who[0] else ([], False)
 
     def about(self) -> str:
         """Both, for the user to read."""
-        return "\n".join([f"paid by: {self.who[0]}", *how_full(*self.windows, self.who[0])])
+        payer, problem = self.who
+        return "\n".join([f"paid by: {payer}", *how_full(*self.windows, payer)] if payer else [
+            f"paid by: nobody yet: {problem}"])
+
+    @property
+    def gone(self) -> str:
+        """If a name is wrong, another login pays for what was meant. That must not go unnoticed."""
+        missing = [as_typed(folder) for folder in self.repos if not folder.is_dir()]
+        return f"[login.{self.name}] names what is not there: {some(missing)}" if missing else ""
 
 
 def same_folder(one: Path, other: Path) -> bool:
@@ -2254,37 +2262,60 @@ class NoStart(RuntimeError):
     """Why this login cannot pay for any job, whatever the repository."""
 
 
-def status() -> dict:
-    """Who pays, how much of the plan is used, and what fits that."""
-    login = Login()
-    payer, problem = login.who
-    if problem:
-        raise RuntimeError(problem)
-    say(f"paid by: {payer}")
-    windows, paid = login.windows
-    for line in how_full(windows, paid, payer):
-        say(line)
+def what_fits(windows: list, where: str) -> tuple[str, str]:
+    """What to do with what is left of a plan, and the command for that."""
     limits, now, end = shared(windows), time.time(), time_to_burn(windows)
-    short = [w for w in limits if w.forecast(now) > 99]
-    how = "run -b 500k --mode conserve"
-    what = "In the folder of a project, this {}. It shows you the plan first, and asks:"
+    short, asks = [w for w in limits if w.forecast(now) > 99], "It shows you the plan first, and asks:"
     if any(w.used >= 100 for w in limits):
-        what = "Until that resets, laststand starts no job. It is free to see what a budget buys:"
-        how = "plan -b 2M --no-smart"
-    elif short:
-        what = (f"There is nothing to spare before the {short[-1].name.split(' (')[0].lower()} resets. "
-                + what.format("spends little, on what is worth most"))
+        return ("Until that resets, laststand starts no job. It is free to see what a budget buys:",
+                "laststand plan -b 2M --no-smart")
     # What a session leaves over can still be used later in the week, unless the week will leave something over as well
-    elif limits and limits[-1].forecast(now) <= 99 and end:
-        what, how = what.format("uses some of what would be lost"), f"run -b 2M --mode burn --deadline {end}"
-    else:
-        what = what.format("spends little, on what is worth most")
-    say(f"\n{what}\n\n  laststand {how}\n")
-    if limits:
+    if limits and not short and limits[-1].forecast(now) <= 99 and end:
+        return (f"{where}, this uses some of what would be lost. {asks}",
+                f"laststand run -b 2M --mode burn --deadline {end}")
+    if short:
+        where = f"There is nothing to spare before the {short[-1].name.split(' (')[0].lower()} resets. {where}"
+    return f"{where}, this spends little, on what is worth most. {asks}", "laststand run -b 500k --mode conserve"
+
+
+def ask(logins: list) -> None:
+    """Find out about all of them at the same time, because each takes seconds to answer. Ctrl-C only gets through to
+    this thread. So the first one has its turn here, as if there were no others, and the wait for them is in steps."""
+    others = [threading.Thread(target=login.about, daemon=True) for login in logins[1:]]
+    for thread in others:
+        thread.start()
+    logins[0].about()
+    for thread in others:
+        while thread.is_alive():
+            thread.join(1)
+
+
+def status() -> dict:
+    """Who pays, how much of the plan is used, and what fits that. With several logins, the one comes first whose week
+    ends first."""
+    logins, found = own_logins(), {}
+    ask(logins)
+    if all(login.who[1] for login in logins):
+        raise RuntimeError("\n".join(dict.fromkeys(login.who[1] for login in logins)))
+    limits = {login: shared(login.windows[0]) for login in logins}
+    for login in sorted(logins, key=lambda login: limits[login][-1].resets if limits[login] else math.inf):
+        (payer, problem), (windows, paid), what, how = login.who, login.windows, "", ""
+        if login.name and not login.repos:
+            what = f"Nothing uses this login yet. Name your repositories in [login.{login.name}]"
+        elif payer:
+            what, how = what_fits(windows, f"In a repository of [login.{login.name}]" if login.name else
+                                  "In any other repository" if len(logins) > 1 else "In the folder of a project")
+        for part in login.about(), f"  {login.gone}" * bool(login.gone), f"\n{what}" * bool(what), f"\n  {how}":
+            if part.strip():
+                say(part)
+        say()
+        found[login] = dict(paid_by=payer, problem=problem, paid_usage=paid, next=how, windows=[
+            dict(name=w.name, kind=w.kind, model=w.model, used=w.used, resets=w.resets if w.resets < math.inf else None)
+            for w in windows])
+    if any(limits.values()):
         say("Claude does not say how many tokens you have left. So begin small, and look here again afterwards.")
-    return dict(version=VERSION, paid_by=payer, paid_usage=paid, next=f"laststand {how}", windows=[
-        dict(name=w.name, kind=w.kind, model=w.model, used=w.used, resets=w.resets if w.resets < math.inf else None)
-        for w in windows])
+    return dict(version=VERSION, **found[logins[0]], logins=[
+        dict(name=login.name, repos=[str(folder) for folder in login.repos], **found[login]) for login in logins[1:]])
 
 
 def extra_args() -> list:
@@ -4981,6 +5012,8 @@ class Plan:
         self.payer, self.problem = self.who_pays()
         self.unpaid = self.problem  # that also stands in the way of --smart. A deadline that is missing does not
         self.endless = not (args.thrifty or args.deadline or self.mock)
+        if not self.mock:
+            self.notes += [login.gone for login in args.logins if login.gone]
         self.windows = []
         if args.cmd == "plan":
             if self.endless and not self.problem:

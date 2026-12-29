@@ -4,7 +4,10 @@ import json
 import os
 import random
 import re
+import signal
 import sys
+import threading
+import time
 from types import SimpleNamespace
 
 import laststand
@@ -613,3 +616,133 @@ def test_a_run_writes_down_who_has_paid(four, capsys, paid):
 def report_of(root):
     [path] = laststand.state_dir(root).glob("report-*.md")
     return path.read_text(encoding="utf-8")
+
+
+# ----------------------------------------------------------------- laststand without a command
+
+def week(used, hours):
+    return laststand.Window("weekly_all", "Current week (all models)", used, laststand.time.time() + 3600 * hours)
+
+
+def overview(capsys):
+    """What it shows, without the times, which are always other ones."""
+    code, out, err = call(capsys)
+    return code, re.sub(r", resets [^.\n]*", "", out), err
+
+
+USES = "this uses some of what would be lost. It shows you the plan first, and asks:"
+LITTLE = "this spends little, on what is worth most. It shows you the plan first, and asks:"
+SMALL = "Claude does not say how many tokens you have left. So begin small, and look here again afterwards.\n"
+
+
+def test_it_shows_all_logins_the_most_urgent_first(capsys, states, code):
+    ours(table("work", code / "work") + table("spare", code))
+    states.update({"": [week(90, 60)], "work": [window(10, 200), week(40, 20)], "spare": [week(100, 50)]})
+    assert overview(capsys) == (0, f"""\
+paid by: {TEAM}
+  Current session: 10% used. If it goes on like this, 70% will be lost then
+  Current week (all models): 40% used. If it goes on like this, 55% will be lost then
+
+In a repository of [login.work], {USES}
+
+  laststand run -b 2M --mode burn --deadline 2h
+
+paid by: your Claude pro plan (spare)
+  Current week (all models): 100% used
+
+Until that resets, laststand starts no job. It is free to see what a budget buys:
+
+  laststand plan -b 2M --no-smart
+
+paid by: {MAX}
+  Current week (all models): 90% used. If it goes on like this, it is used up in about 12 h
+
+There is nothing to spare before the current week resets. In any other repository, {LITTLE}
+
+  laststand run -b 500k --mode conserve
+
+{SMALL}""", "")
+
+
+def test_a_login_with_a_problem_does_not_hide_the_others(capsys, states, monkeypatch, code):
+    asked, usage = [], laststand.usage
+    monkeypatch.setattr(laststand, "usage", lambda payer, login: asked.append(login.name) or usage(payer, login))
+    ours(table("work", code / "work"))
+    states.update({"": [week(40, 20)], "who work": ("", OUT)})
+    code, out, err = overview(capsys)
+    assert (code, err) == (0, "") and out.endswith(f"--deadline 2h\n\npaid by: nobody yet: {OUT}\n\n{SMALL}")
+    assert asked == [""]  # to ask in a folder that is not there would make it
+    states.update({"who ": ("", "claude is not logged in"), "who work": (TEAM, "")})
+    code, out, err = overview(capsys)
+    assert (code, err) == (0, "") and out.startswith("paid by: nobody yet: claude is not logged in\n\n")
+    assert f"\n\npaid by: {TEAM}\n" in out
+    states["who work"] = "", OUT
+    assert call(capsys) == (2, "", f"error: claude is not logged in\n{OUT}\n")
+    states["who work"] = states["who "] = "", "claude is not there"  # that is one problem, and not two
+    assert call(capsys) == (2, "", "error: claude is not there\n")
+
+
+def test_a_login_without_a_repository_is_only_shown(capsys, states):
+    ours(table("work"))
+    states.update({"": [week(90, 60)], "work": [week(40, 20)]})
+    assert overview(capsys)[1].startswith(
+        f"paid by: {TEAM}\n  Current week (all models): 40% used. If it goes on like this, 55% will be lost then\n\n"
+        "Nothing uses this login yet. Name your repositories in [login.work]\n\npaid by: ")
+    assert json.loads(call(capsys, "status", "--json")[1])["logins"][0]["next"] == ""
+
+
+def test_a_program_gets_all_logins(capsys, states, code):
+    ours(table("work", code / "work") + table("me", code))
+    states.update({"": [week(40, 20)], "work": [week(100, 50)], "who me": ("", "nobody is logged in for [login.me]")})
+    result, out, _ = call(capsys, "status", "--json")
+    found = json.loads(out)
+    version, (work, me) = found.pop("version"), found.pop("logins")
+    assert (result, version) == (0, laststand.VERSION) and set(work) == set(me) == {*found, "name", "repos"}
+    assert [(one["paid_by"], one["problem"], one["next"]) for one in (found, work, me)] == [
+        (MAX, "", "laststand run -b 2M --mode burn --deadline 2h"), (TEAM, "", "laststand plan -b 2M --no-smart"),
+        ("", "nobody is logged in for [login.me]", "")]
+    assert [[one["used"] for one in part["windows"]] for part in (found, work, me)] == [[40], [100], []]
+    assert (work["name"], work["repos"], me["name"], me["repos"]) == ("work", [str(code / "work")], "me", [str(code)])
+
+
+def test_all_of_them_are_asked_at_the_same_time(capsys, monkeypatch, code):
+    """So it takes as long as the slowest one, and not as long as all of them."""
+    ours(table("work", code / "work") + table("me", code))
+    who, how_much = threading.Barrier(3, timeout=20), threading.Barrier(3, timeout=20)
+    monkeypatch.setattr(laststand, "preflight", lambda login: who.wait() is None or (MAX + login.name, ""))
+    monkeypatch.setattr(laststand, "usage", lambda *_: how_much.wait() is None or ([], False))
+    assert call(capsys)[0] == 0 and not who.broken and not how_much.broken
+
+
+@pytest.mark.skipif(laststand.WINDOWS, reason="a signal cannot be sent to oneself there")
+def test_nobody_has_to_wait_for_an_answer(capsys, monkeypatch, code):
+    ours(table("work", code / "work"))
+    never = threading.Event()
+    monkeypatch.setattr(laststand, "usage", lambda *_: ([], False))
+    monkeypatch.setattr(laststand, "preflight", lambda login: (
+        never.wait(30) and None if login.name else threading.Timer(0.3, signal.raise_signal, [signal.SIGINT]).start()
+    ) or (MAX, ""))
+    began = time.monotonic()
+    try:
+        assert call(capsys)[0] == 130 and time.monotonic() - began < 10
+    finally:
+        never.set()
+
+
+def test_a_folder_that_is_not_there_is_named(four, capsys, states, paid):
+    """The name can be wrong, and then the normal login pays for what was meant. That must not go unnoticed."""
+    gone = [four[0].with_name(name) for name in ("fuor", "a", "b", "c")]
+    ours(table("work", four[1], gone[0]) + table("me", *gone[1:]))
+    states[""] = [week(90, 60)]
+    wrong = f"[login.work] names what is not there: {gone[0]}"
+    others = f"[login.me] names what is not there: {', '.join(map(str, gone[1:]))}"
+    out = call(capsys)[1]
+    of_work, of_me = out.split("\npaid by: ")[1:]
+    assert f"\n  {wrong}\n" in of_work and f"\n  {others}\n" in of_me and out.count("is not there") == 2
+    for command in ["plan", *four], ["run", *four, "--yes"], ["plan", four[3]], ["run", four[2], "--yes"]:
+        out = call(capsys, *command, "-b", "2M", "--again")[1]
+        assert out.count(f"\nnote: {wrong}\n") == out.count(f"\nnote: {others}\n") == 1
+    for command in ["run", *four, "--yes", "--executor", "mock", "-b", "2M"], ["scan", four[3]]:
+        assert "is not there" not in call(capsys, *command)[1]  # nobody pays for that
+    ours(table("work", *four))
+    assert "is not there" not in call(capsys)[1] + call(capsys, "plan", *four, "-b", "2M", "--again")[1]
