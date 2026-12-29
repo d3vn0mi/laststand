@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+import conftest
 import laststand
 from conftest import QUIET, writer_stub
 
@@ -30,6 +31,25 @@ def test_release_notes_exist_for_this_version_only(tag, ok):
 
 def test_citation_names_this_version():
     assert f"\nversion: {laststand.VERSION}\n" in (ROOT / "CITATION.cff").read_text(encoding="utf-8")
+
+
+WORKFLOW = ROOT / ".github/workflows/ci.yml"
+
+
+@pytest.mark.skipif(not WORKFLOW.exists(), reason="the source package does not have it")
+def test_machines_that_share_the_tests_do_all_of_them_together(monkeypatch):
+    """What none of them does would never run, and nobody would see that."""
+    shares = {"all others": [""]}
+    for machine, share in re.findall(r'\{ (.+), share: "(.+)" \}', WORKFLOW.read_text(encoding="utf-8")):
+        shares.setdefault(machine, []).append(share)
+    assert len(shares) > 1
+    for machine, parts in shares.items():
+        done = []
+        for part in parts:
+            monkeypatch.setenv("TEST_SHARE", part)
+            conftest.pytest_collection_modifyitems(items := list(range(9)))
+            done += items
+        assert sorted(done) == list(range(9)), machine
 
 
 @pytest.mark.parametrize("page", [*ROOT.glob("*.md"), *ROOT.glob("docs/*.md")], ids=lambda page: page.name)
