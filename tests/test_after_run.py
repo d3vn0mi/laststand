@@ -224,7 +224,8 @@ def test_a_repository_cannot_ask_for_such_a_command(repo, capsys):
 @pytest.mark.parametrize("value, counts", [("'say hi'", "say hi"), ("false", False), ("''", False)])
 def test_what_after_run_takes(repo, value, counts):
     write(laststand.HOME, "config.toml", f"[settings]\nafter-run = {value}\n")
-    assert laststand.settings({"cmd": "run"}, repo).after_run is counts or counts == "say hi"
+    after = laststand.settings({"cmd": "run"}, repo).after_run
+    assert after == counts and type(after) is type(counts)
     assert laststand.settings({"cmd": "run"}, repo).after_run == counts
     assert laststand.settings({"cmd": "run", "after_run": "typed"}, repo).after_run == "typed"
 
