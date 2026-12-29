@@ -412,7 +412,7 @@ def test_what_git_cannot_say_is_not_taken_for_a_folder_without_git(code, capsys,
     monkeypatch.delenv("GIT_TEST_ASSUME_DIFFERENT_OWNER")
     shop.rename(code / "work" / "shop-2")
     for root in copy, copy / "src":
-        assert who(capsys, root).startswith(unsure) and "shop" in who(capsys, root)
+        assert who(capsys, root).startswith(unsure) and "repository: " in who(capsys, root)  # by any git
     assert (who(capsys, code / "work" / "shop-2"), who(capsys, notes)) == (TEAM, MAX)
     monkeypatch.setattr(laststand, "find_tool", lambda name: None)
     assert who(capsys, copy) == f"{unsure}git not found"
