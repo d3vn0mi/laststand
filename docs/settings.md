@@ -187,17 +187,19 @@ of a client that you have named here never goes through your own plan.
   be mistyped. It cannot know about one that you have forgotten, or that a second clone in `~/tmp` has the same code.
 - The closest folder counts. If `~/code` is there for one login, and `~/code/client` for another one, the second one
   pays for the client.
-- Something of your own is in `~/work`? Then your normal login can have a table as well, with `~/.claude` as its folder.
+- Something of your own is in `~/work`? Then give your normal login a table as well, with `folder = "~/.claude"`, and
+  name it there.
 - The same code can have several places. A link in `~/work` belongs to `~/work` if you go through it, and to the folder
   that it leads to. A copy made with `git worktree` also belongs to the place of the repository that it comes from. If
   only one of these places is named, that counts. If they are there for different logins, laststand leaves it out.
 - A folder inside of a repository cannot have a login of its own, because each session sees all of the repository. Then
   laststand leaves the repository out and says so. Another repository in there can have one, such as a submodule,
   because no job sees that.
-- **Before the first commit, jobs work right in your folder**, and see all that is in there, also other repositories.
-  So all of it needs the same login.
+- **Without git, or before the first commit, jobs work right in your folder**, and see all that is in there, also other
+  repositories. So all of it needs the same login.
 - If git cannot say where a copy comes from, because the repository has moved for example, laststand leaves it out.
-- The names can have letters, digits, `-` and `_`. The folders begin with `/`, `~` or a drive letter.
+- The names can have letters, digits, `-` and `_`, 31 of them at most. The folders begin with `/`, `~` or a drive
+  letter.
 
 **Only for plans.** With `ANTHROPIC_API_KEY` set, Claude Code bills that API account, whatever folder it is given. The
 same goes for a token in the environment, and for Bedrock, Vertex and Foundry. For your normal login the question says
