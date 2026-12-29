@@ -540,8 +540,12 @@ def state_dir(root) -> Path:
     a repository could bring links along that lead what is written there to any file of the user's."""
     common = fact(root, "rev-parse", "--git-common-dir") if _git_can_protect(root) else ""
     place = (Path(root) / common).resolve()  # one place for all checkouts and subfolders of a repository
+    try:
+        path = str(place).encode()
+    except UnicodeEncodeError:  # Linux allows any bytes in a name
+        raise RuntimeError("the path of this folder is not valid UTF-8, and laststand cannot work with that") from None
     name = re.sub(r"[^\w.-]", "_", (place.parent if common else place).name)[:40]
-    return HOME / "repos" / f"{name}-{hashlib.sha1(str(place).encode()).hexdigest()[:8]}"
+    return HOME / "repos" / f"{name}-{hashlib.sha1(path).hexdigest()[:8]}"
 
 
 @contextlib.contextmanager
@@ -4676,15 +4680,19 @@ def main(argv=None) -> int:
     # The CLI can be a script that starts `node`. Windows would look for that in the repository first.
     os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
 
-    try:
-        roots = [Path(name).resolve() for name in ([names] if isinstance(names, str) else [*names, *more])]
-    except FileNotFoundError:
-        say("error: the folder that you are in is no longer there", sys.stderr)
-        return 2
-    for root in roots:
+    roots = []
+    for name in [names] if isinstance(names, str) else [*names, *more]:
+        try:
+            root = Path(name).resolve()
+        except FileNotFoundError:
+            say("error: the folder that you are in is no longer there", sys.stderr)
+            return 2
+        except RuntimeError:  # before Python 3.13: a link that leads to itself
+            root = Path(name).absolute()
         if not root.is_dir():
             say(f"error: {one_line(str(root))} is not a directory", sys.stderr)
             return 2
+        roots.append(root)
     # With --json, stdout is for the document alone, and all that is for people goes where the errors go. So somebody
     # can still read the plan and answer the question, while a program reads the result.
     code, found, only = 0, {}, typed.pop("json", False)
