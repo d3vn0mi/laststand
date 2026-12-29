@@ -670,6 +670,17 @@ LITTLE = "this spends little, on what is worth most. It shows you the plan first
 SMALL = "Claude does not say how many tokens you have left. So begin small, and look here again afterwards.\n"
 
 
+def test_a_mistake_in_the_options_for_claude_is_said_before_anybody_is_asked(capsys, monkeypatch, code):
+    """All logins are asked at the same time, and each of these threads would crash."""
+    asked = []
+    monkeypatch.setattr(laststand, "claude_cli", lambda args, login: asked.append(args))
+    ours("".join(table(name, code / "work" / name, folder=code) for name in ("one", "two")))
+    monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", "--settings my.json")
+    assert overview(capsys) == (
+        2, "", 'error: LASTSTAND_CLAUDE_ARGS: --settings takes the whole path of a file, and "my.json" is none\n')
+    assert asked == []
+
+
 def test_it_shows_all_logins_the_most_urgent_first(capsys, states, code):
     ours(table("work", code / "work") + table("spare", code))
     states.update({"": [week(90, 60)], "work": [window(10, 200), week(40, 20)],

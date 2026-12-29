@@ -2325,6 +2325,7 @@ def status() -> dict:
     """Who pays, how much of the plan is used, and what fits that. With several logins, the one comes first whose week
     ends first."""
     logins, found = own_logins(), {}
+    extra_args()  # a mistake in there would end each of the threads
     ask(logins)
     if all(login.who[1] for login in logins):
         raise RuntimeError("\n".join(dict.fromkeys(login.who[1] for login in logins)))
