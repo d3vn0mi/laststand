@@ -1229,6 +1229,7 @@ def test_a_wrong_name_is_pointed_out_before_a_model_sees_anything(four, capsys, 
         out = call(capsys, "run", *roots, "-b", "2M", "--smart", "--yes", "--again")[1]
         assert seen[0].count(note) == 1 and ("".join(seen) + out).count(note) == 2  # and with the plan
         seen.clear()
+        assert note not in call(capsys, "run", *roots, "-b", "2M", "--smart", "--yes", "--executor", "mock")[1]
     assert call(capsys, "plan", *four, "-b", "2M", "--no-smart")[1].count(note) == 1
 
 
