@@ -1195,7 +1195,7 @@ def test_nobody_has_to_wait_for_an_answer(capsys, monkeypatch, code):
             waiting.append(threading.current_thread())
             never.wait(30)
         else:
-            threading.Timer(0.3, signal.raise_signal, [signal.SIGINT]).start()
+            threading.Timer(0.3, os.kill, [os.getpid(), signal.SIGINT]).start()  # as a terminal does it
         return MAX, ""
     monkeypatch.setattr(laststand, "usage", lambda *_: ([], False))
     monkeypatch.setattr(laststand, "preflight", preflight)
@@ -1210,28 +1210,31 @@ def test_nobody_has_to_wait_for_an_answer(capsys, monkeypatch, code):
 
 
 @pytest.mark.skipif(laststand.WINDOWS, reason="a signal cannot be sent to oneself there")
-def test_ctrl_c_also_ends_what_is_asked_about_the_other_logins(capsys, monkeypatch, tmp_path):
-    """They are asked with a `claude` of their own, and it can take that one long to give up."""
+@pytest.mark.parametrize("answered", [False, True])
+def test_ctrl_c_also_ends_what_is_asked_about_the_other_logins(capsys, monkeypatch, tmp_path, answered):
+    """They are asked with a `claude` of their own, and it can take that one long to give up. The normal one may have
+    answered by then: before Python 3.13, a thread counts as ended if Ctrl-C hits a join() of it."""
     program, pids = tmp_path / "claude.py", tmp_path / "pids"
-    program.write_text(f"import os, time\nwith open({str(pids)!r}, 'a') as fh:\n    fh.write(f'{{os.getpid()}}\\n')\n"
-                       "time.sleep(60)\n")
+    program.write_text(
+        f"import os, sys, time\nif {answered} and 'CLAUDE_CONFIG_DIR' not in os.environ:\n    sys.exit()\n"
+        f"with open({str(pids)!r}, 'a') as fh:\n    fh.write(f'{{os.getpid()}}\\n')\ntime.sleep(60)\n")
     monkeypatch.setattr(laststand, "claude_command", lambda: [sys.executable, str(program)])
     monkeypatch.setattr(laststand, "claude_cli", REAL_CLAUDE_CLI)
-    for name in "one", "two":
-        (tmp_path / name).mkdir()
-    ours(table("work", folder=tmp_path / "one") + table("me", folder=tmp_path / "two"))
+    (tmp_path / "one").mkdir()
+    ours(table("work", folder=tmp_path / "one"))
 
     def started():
         return pids.read_text().split() if pids.exists() else []
 
     def press():
-        until(lambda: len(started()) == 3)
-        signal.raise_signal(signal.SIGINT)
+        until(lambda: len(started()) == (1 if answered else 2))
+        time.sleep(0.3 * answered)
+        os.kill(os.getpid(), signal.SIGINT)  # as a terminal does it: raise_signal() would only wake up this thread
     began, key = time.monotonic(), threading.Thread(target=press)
     key.start()
     code, _, _ = call(capsys)
     key.join()
-    assert code == 130 and len(started()) == 3 and all(until(lambda pid=int(pid): gone(pid)) for pid in started())
+    assert code == 130 and started() and all(until(lambda pid=int(pid): gone(pid)) for pid in started())
     assert time.monotonic() - began < 25  # after 30 seconds, nobody waits for an answer any more
 
 

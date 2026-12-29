@@ -2226,6 +2226,19 @@ def time_to_burn(*logins: list) -> str:
     return "" if not minutes else f"{int(min(minutes))}m" if min(minutes) < 120 else "2h"
 
 
+def once(find_out):
+    """A property that is found out once, and then kept. functools.cached_property does the same, but before Python 3.12
+    it lets only one thread in at a time, whichever object each of them asks."""
+    name = find_out.__name__
+
+    def get(self):
+        known = vars(self)
+        if name not in known:
+            known[name] = find_out(self)
+        return known[name]
+    return property(get)
+
+
 @dataclass(frozen=True)
 class Login:
     """Who pays for the jobs, and what is left of that. Asked once, however many repositories there are. One with a name
@@ -2249,11 +2262,11 @@ class Login:
             del named["CLAUDE_CONFIG_DIR"]
         return named
 
-    @functools.cached_property
+    @once
     def who(self) -> tuple[str, str]:
         return preflight(self)
 
-    @functools.cached_property
+    @once
     def windows(self) -> tuple[list, bool]:
         return usage(self.who[0], self) if self.who[0] else ([], False)
 
@@ -2407,20 +2420,25 @@ def what_fits(windows: list, where: str) -> tuple[str, str]:
 def ask(logins: list) -> None:
     """Find out about all of them at the same time, because each takes seconds to answer. Ctrl-C only gets through to
     this thread. So the first one has its turn here, as if there were no others, and the wait for them is in steps."""
-    others = [threading.Thread(target=login.about, daemon=True) for login in logins[1:]]
-    for thread in others:
-        thread.start()
+    waiting = set(logins[1:])  # no join(): before Python 3.13, a thread counts as ended if Ctrl-C hits that
+
+    def about(login: Login) -> None:
+        try:
+            login.about()
+        finally:
+            waiting.discard(login)
     try:
+        for login in logins[1:]:
+            threading.Thread(target=about, args=[login], daemon=True).start()
         logins[0].about()
-        for thread in others:
-            while thread.is_alive():
-                thread.join(1)
+        while waiting:
+            time.sleep(0.05)
     except KeyboardInterrupt:  # those threads end with the program, but not what they wait for
         end = time.monotonic() + 2
-        while any(thread.is_alive() for thread in others) and time.monotonic() < end:
+        while waiting and time.monotonic() < end:
             for p in list(ASKED):
                 signal_all(p, "SIGKILL")
-            others[-1].join(0.05)
+            time.sleep(0.05)
         raise
 
 
