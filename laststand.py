@@ -4101,44 +4101,51 @@ RUN_BRANCH = re.compile(rf"refs/(?:heads|remotes/.+)/(laststand[/-]{WHEN}(?:-\d+
 RUN_REPORT = re.compile(rf"report-{WHEN}(?:-\d+)?\.md(?:\.new)?")
 RUN_OUTPUT = re.compile(rf"{WHEN}-.+")
 AS_LEFT = re.compile(r":\d+ (\d+) [0-9a-f]+ ([0-9a-f]+) \w\0([^\0]+)")  # like ONE_FILE, and whether it can be started
-UNREAD = 7 * 86_400  # so many seconds a report stays that nobody may have read yet
+UNREAD = 7 * 86_400  # so many seconds the files of a run stay that nobody may have read yet
 
 
 @dataclass
 class Rest:
-    """What is left of a run, and what is to become of it."""
+    """What is left of a run, or a part of that, and what is to become of it."""
     stamp: str
     began: float
     branches: dict = field(default_factory=dict)  # those that are here: name -> its last commit
     away: dict = field(default_factory=dict)  # those that a server had when git last asked it, by their names in git
     files: dict = field(default_factory=dict)  # path -> how many files that is: it can be a folder
     open: dict = field(default_factory=dict)  # those of these branches with work that no other branch has
-    goes: bool | None = None  # None: only if the user wants all to go
+    goes: bool = False
+    more: bool = False  # it stays, but not if the user wants all to go
     why: str = ""
 
-    def judge(self, state: Path, root: Path, used: dict) -> None:
-        """Decide about it. `used` says in which folder a branch is checked out."""
+    def judge(self, state: Path, root: Path, used: dict, everything: bool) -> list:
+        """Decide about it. Returns its parts: a branch can go before the files. `used` says in which folder a branch is
+        checked out."""
         made = commits_of(state, self.stamp)
         missing = {name: not_taken_over(root, end) for name, end in {**self.away, **self.branches}.items()}
         commits = set().union(*missing.values())
         self.open = {name: end for name, end in self.branches.items() if missing[name]}
-        only = f"{many(len(commits), 'commit')} {'is' if len(commits) == 1 else 'are'} in no other branch"
-        if places := [used[name] for name in self.branches if name in used]:
-            self.goes, self.why = False, f"it is checked out in {one_line(places[0])}"
-        elif not set(self.open.values()) <= (made or set()):
-            self.goes, self.why = False, f"{only}, and the last one is not from a run here"
-        elif commits:
-            self.why = only if self.open else f"{only} than {next(name for name in self.away if missing[name])}"
+        if commits:
+            self.why = f"{many(len(commits), 'commit')} {'is' if len(commits) == 1 else 'are'} in no other branch"
+            if not self.open:
+                self.why += f" than {next(name for name in self.away if missing[name])}"
         elif missing:
-            self.goes, self.why = True, "all of its work is in other branches"
+            self.why = "all of its work is in other branches"
         elif made:
-            self.goes, self.why = True, "its branch is gone"
+            self.why = "its branch is gone"
         else:
             self.why = "nobody knows any more what it has made" if made is None else "it has made no commits"
-            if time.time() - self.began > UNREAD:
-                self.goes = True
-            else:
-                self.why += ", and nobody can tell whether you have read its report"
+        if places := [used[name] for name in self.branches if name in used]:
+            self.why = f"it is checked out in {one_line(places[0])}"
+        elif not set(self.open.values()) <= (made or set()):
+            self.why += ", and the last one is not from a run here"
+        elif commits and not everything:
+            self.more = True
+        elif self.files and not everything and time.time() - self.began < UNREAD:
+            unread = replace(self, branches={}, more=True, why="less than a week old, and perhaps still unread")
+            return [replace(self, files={}, goes=True), unread] if self.branches else [unread]
+        else:
+            self.goes = True
+        return [self]
 
     def __str__(self) -> str:
         patches = sum(path.suffix == ".patch" for path in self.files)
@@ -4204,7 +4211,7 @@ def not_taken_over(root, end: str) -> set:
     return {name for name in listed if not name.startswith("-")}
 
 
-def left_here(root: Path, state: Path) -> list:
+def left_here(root: Path, state: Path, everything: bool) -> list:
     """What earlier runs have left behind in this repository, the oldest first. Nothing counts that has another name
     than they give."""
     found: dict = {}
@@ -4237,24 +4244,21 @@ def left_here(root: Path, state: Path) -> list:
             if (m := pattern.fullmatch(path.name)) and (rest := of(m[1])):
                 inside = () if path.is_symlink() else os.walk(path)
                 rest.files[path] = max(1, sum(len(files) for _, _, files in inside))
-    rests = [rest for _, rest in sorted(found.items()) if rest.branches or rest.files]
-    for rest in rests:
-        rest.judge(state, root, used)
-    return rests
+    return [part for _, rest in sorted(found.items()) if rest.branches or rest.files
+            for part in rest.judge(state, root, used, everything)]
 
 
 def clean(root: Path, everything: bool, sure: bool) -> tuple[int, dict]:
     """Show what earlier runs have left behind, ask, and remove it. Returns the exit code, and what has gone wrong."""
     state = state_dir(root)
     with run_lock(root) if state.is_dir() else contextlib.nullcontext():
-        rests = left_here(root, state)
-        go = [rest for rest in rests if rest.goes or rest.goes is None and everything]
-        stay = [rest for rest in rests if rest not in go]
+        rests = left_here(root, state, everything)
+        go, stay = [rest for rest in rests if rest.goes], [rest for rest in rests if not rest.goes]
         total = amount(*size(go))
         say(f"clean: {total or 'nothing'} can go" if rests else "clean: earlier runs have left nothing here")
         for rest in stay:
             say(f"keep: {rest}: {rest.why}")
-        if more := sum(rest.goes is None for rest in stay):
+        if more := sum(rest.more for rest in stay):
             which = f"{more} of these" if more < len(stay) else "this" if more == 1 else "these"
             say(f"note: --all would remove {which} as well")
         if copies_in(state / "work"):
@@ -4272,7 +4276,7 @@ def clean(root: Path, everything: bool, sure: bool) -> tuple[int, dict]:
         if not sure:
             if not somebody_is_here():
                 raise RuntimeError("nobody is here to agree to that. With --yes, it goes without a question")
-            only = f", and with them the only copy of {many(count, 'commit')}" if count else ""
+            only = f", and with that the only copy of {many(count, 'commit')}" if count else ""
             if not confirm(f"\nRemove {total}{only}? [y/N] "):
                 return 1, {}
         return remove(root, go, lost if count else {})
@@ -4370,7 +4374,7 @@ def command_line() -> argparse.ArgumentParser:
     p = sub.add_parser("clean", help=text, description=text)
     p.add_argument("repo", nargs="?", default=".", help="the repository (default: the current folder)")
     p.add_argument("--all", action="store_true", help="also what may still wait for you: work that is in no other "
-                                                      "branch, and the reports of the last week")
+                                                      "branch, and the reports and patches of the last week")
     p.add_argument("-y", "--yes", action="store_true", help="do not ask before removing")
     text = "write an example of a laststand.toml into the repository"
     sub.add_parser("init", help=text, description=text).add_argument("repo", nargs="?", default=".", help="where to")

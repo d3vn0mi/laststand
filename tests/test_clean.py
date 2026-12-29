@@ -22,7 +22,7 @@ shop = test_memory.shop
 @pytest.fixture(autouse=True)
 def clock(monkeypatch):
     """Runs begin a minute apart, and as many days ago as this says. In real life, no two begin in the same second."""
-    clock, start = SimpleNamespace(days=0, step=60), time.time() - 3600
+    clock, start = SimpleNamespace(days=8, step=60), time.time() - 3600
     count, real = itertools.count(), time.strftime
 
     def strftime(how, *when):
@@ -78,23 +78,36 @@ def test_work_that_waits_for_review_stays(shop, calib, monkeypatch, capsys):
                    "note: --all would remove this as well"]
 
 
-def test_the_report_of_the_last_days_stays(shop, calib, monkeypatch, capsys):
-    """Nobody can tell whether the user has read it."""
-    r = reads(shop, calib, monkeypatch)
-    before = left(shop)
-    code, out, _ = clean(capsys, shop, "-y")
-    assert code == 0 and left(shop) == before and len(before[1]) == 2
-    assert out[1] == (f"keep: 2 files of run {r['stamp']}: it has made no commits, and nobody can tell whether you "
-                      "have read its report")
+UNREAD = "less than a week old, and perhaps still unread"
 
 
-def test_after_a_week_it_can_go(shop, calib, monkeypatch, capsys, clock):
+def test_what_was_written_in_the_last_week_stays(shop, calib, monkeypatch, capsys, clock):
     stamps = []
     for clock.days in 7.1, 6.9:
         stamps.append(reads(shop, calib, monkeypatch)["stamp"])
+    old, new = stamps
     code, out, _ = clean(capsys, shop, "-y")
-    assert code == 0 and {re.sub(r".*(\d{8}-\d{6}).*", r"\1", name) for name in left(shop)[1]} == {stamps[1]}
-    assert f"remove: 2 files of run {stamps[0]}: it has made no commits" in out and out[-1] == "removed: 2 files"
+    assert code == 0 and {re.sub(r".*(\d{8}-\d{6}).*", r"\1", name) for name in left(shop)[1]} == {new}
+    assert out == ["clean: 2 files can go", f"keep: 2 files of run {new}: {UNREAD}",
+                   "note: --all would remove this as well", f"remove: 2 files of run {old}: it has made no commits",
+                   "removed: 2 files"]
+
+
+@pytest.mark.parametrize("how", ["merge", "throw away"])
+def test_whoever_has_decided_about_a_branch_may_not_have_read_the_rest(shop, calib, monkeypatch, capsys, clock, how):
+    """There can be answers to other questions, and patches of what has not landed."""
+    clock.days = 1
+    r = do(shop, calib, monkeypatch, "bughunt")
+    if how == "merge":
+        take(shop, r["branch"], how)
+    else:
+        sh(shop, "branch", "-D", r["branch"])
+    files = left(shop)[1]
+    code, out, _ = clean(capsys, shop, "-y")
+    assert (code, left(shop)) == (0, ([], files)) and f"keep: 4 files of run {r['stamp']}: {UNREAD}" in out
+    assert (f"remove: {r['branch']}: all of its work is in other branches" in out) == (how == "merge")
+    code, out, _ = clean(capsys, shop, "-y", "--all")
+    assert (code, left(shop)) == (0, ([], [])) and f"remove: 4 files of run {r['stamp']}: its branch is gone" in out
 
 
 # ------------------------------------------------------------ what the user has decided about
@@ -208,13 +221,12 @@ def test_the_question_says_what_is_lost(shop, calib, monkeypatch, capsys, asked)
     second, third = reads(shop, calib, monkeypatch), better_readme(shop, calib, monkeypatch)
     asked[:] = ["y"]
     code, out, err = clean(capsys, shop, "--all")
-    assert asked == ["\nRemove 2 branches and 8 files, and with them the only copy of 1 commit? [y/N] "]
+    assert asked == ["\nRemove 2 branches and 8 files, and with that the only copy of 1 commit? [y/N] "]
     assert code == 0 and not err and left(shop) == ([], [])
     assert out[0] == "clean: 2 branches and 8 files can go"
     assert f"remove: {first['branch']} and 4 files: all of its work is in other branches" in out
     assert f"remove: {third['branch']} and 2 files: 1 commit is in no other branch" in out
-    assert f"remove: 2 files of run {second['stamp']}: it has made no commits, and nobody can tell whether you have " \
-           "read its report" in out
+    assert f"remove: 2 files of run {second['stamp']}: it has made no commits" in out
     assert "note: jobs whose work you throw away are worth less here from then on" in out
 
 
@@ -590,8 +602,7 @@ def test_it_is_about_the_whole_repository(shop, calib, monkeypatch, capsys, tmp_
     assert clean(capsys, place, "-y")[1][-1] == "removed: 1 branch and 4 files" and left(shop) == ([], [])
 
 
-def test_without_git_there_are_only_reports(plain, calib, monkeypatch, capsys, clock):
-    clock.days = 8
+def test_without_git_there_are_only_reports(plain, calib, monkeypatch, capsys):
     reads(plain, calib, monkeypatch)
     code, out, _ = clean(capsys, plain, "-y")
     assert code == 0 and out[-1] == "removed: 2 files"
@@ -599,18 +610,19 @@ def test_without_git_there_are_only_reports(plain, calib, monkeypatch, capsys, c
 
 def test_a_run_that_only_pretended_leaves_no_more_than_a_report(repo, monkeypatch, capsys):
     assert laststand.main(["run", str(repo), "-b", "1M", "--executor", "mock", "-y"]) == 0
-    _, out, _ = clean(capsys, repo, "--all", "-y")
-    assert re.fullmatch(r"remove: \d+ files? of run \S+: it has made no commits, and nobody can tell .*", out[1])
+    _, out, _ = clean(capsys, repo, "-y")
+    assert re.fullmatch(r"remove: \d+ files? of run \S+: it has made no commits", out[1])
     assert left(repo) == ([], [])
 
 
-def test_each_line_makes_sense_by_itself(shop, calib, monkeypatch, capsys):
+def test_each_line_makes_sense_by_itself(shop, calib, monkeypatch, capsys, clock):
     """The first word says what it is about. There are no columns, and a branch or a run is always named."""
     waits = do(shop, calib, monkeypatch, "bughunt")
     write(shop, "notes.md")
     commit(shop)
     taken = better_readme(shop, calib, monkeypatch)
     take(shop, taken["branch"], "merge")
+    clock.days = 0
     reads(shop, calib, monkeypatch)
     for options in [], ["--all"], ["-y"], ["-y", "--all"]:
         _, out, err = clean(capsys, shop, *options)
