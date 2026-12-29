@@ -3159,6 +3159,7 @@ class Run:
 
     def book(self, job: Job) -> None:
         """Book what a session has cost, and write down what it has said."""
+        self.over = self.over or job.live.over  # if the run breaks off, nobody has looked
         res, task, entry = job.future.result(), job.task, job.entry
         said = printable(res.text).strip()
         if res.ok and not (said or task.write):
@@ -3409,7 +3410,7 @@ class Run:
         self.drop(job)
         if job.copy and job.copy.path not in self.spared:
             self.copies.append(job.copy)
-        self.save(UNFINISHED, 1)
+        self.save(self.record(UNFINISHED, 1))  # even a killed run leaves them
 
     def drop(self, job: Job) -> None:
         for jobs in (self.running, self.queue):
@@ -3482,11 +3483,18 @@ class Run:
             self.crash, self.stop, self.code = e, f"crashed: {type(e).__name__}: {e}", 1
 
     def end(self) -> dict:
-        """Clean up, however it has ended. Returns the record."""
+        """Clean up, however it has ended. Returns the record, also if it could not be written: it has cost something,
+        and there may be a branch to look at."""
         self.close()
         if not self.code and not any(j["status"].startswith("ok") for j in self.log):
             self.code = 1  # nothing was delivered
-        return self.save(self.stop, self.code)
+        r = self.record(self.stop, self.code)
+        try:
+            self.save(r)
+        except OSError as e:
+            r["exit"] = r["exit"] or 1
+            r["notes"].append(f"the report could not be completed: {e}")
+        return dict(r, report=str(self.report))
 
     def confess(self) -> None:
         """Raise what has ended this run if it is a mistake of ours, once all else is done: its traceback helps to find
@@ -3494,20 +3502,25 @@ class Run:
         if self.crash is not None and not isinstance(self.crash, (RuntimeError, OSError)):
             raise self.crash
 
-    def save(self, stop: str, code: int) -> dict:
-        """The run record and the report. Written after every job: even a killed run leaves them."""
+    def record(self, stop: str, code: int) -> dict:
+        """All that there is to know about it, for the report and for the next run."""
         budget = self.budget
-        r = dict(version=VERSION, stamp=self.stamp, repo=str(self.root), folder=self.past.here, mock=self.mock,
-                 began=self.began, base=self.s.base, tip=self.tip, left=self.left, goal=self.goal, mode=self.mode,
-                 unit=budget.unit, budget=budget.total, spent=round(budget.spent, 4),
-                 counting=budget.counting(self.models), stop=stop, notes=self.notes, exit=code, branch=self.branch,
-                 test="" if self.mock else self.s.test,
-                 value=round(sum(j["value"] for j in self.log if j["status"].startswith("ok")), 1), jobs=self.log,
-                 skipped=self.skipped + [t.title for t in self.pending.values() if t.kind != "commits" or self.made])
+        return dict(version=VERSION, stamp=self.stamp, repo=str(self.root), folder=self.past.here, mock=self.mock,
+                    began=self.began, base=self.s.base, tip=self.tip, left=self.left, goal=self.goal, mode=self.mode,
+                    unit=budget.unit, budget=budget.total, spent=round(budget.spent, 4),
+                    counting=budget.counting(self.models), stop=stop, notes=self.notes, exit=code, branch=self.branch,
+                    test="" if self.mock else self.s.test,
+                    value=round(sum(j["value"] for j in self.log if j["status"].startswith("ok")), 1), jobs=self.log,
+                    skipped=self.skipped + [t.title for t in self.pending.values()
+                                            if t.kind != "commits" or self.made])
+
+    @property
+    def report(self) -> Path:
+        return self.state / f"report-{self.stamp}.md"
+
+    def save(self, r: dict) -> None:
         write_whole(self.state / f"run-{self.stamp}.json", json.dumps(r, indent=2))
-        report = self.state / f"report-{self.stamp}.md"
-        write_whole(report, render_report(r, budget))
-        return dict(r, report=str(report))
+        write_whole(self.report, render_report(r, self.budget))
 
 
 UNFINISHED = "still running"  # why a run is over, in the record that a killed one leaves
@@ -5300,7 +5313,7 @@ class Several:
     def run(self) -> dict:
         """First the tests of all repositories, which cost nothing: if those of one cannot judge the jobs, its part is
         for the others. Then the jobs, one repository after the other."""
-        deadline, runs, made, stop = self.plans[0].deadline(), {}, 0, ""
+        deadline, runs, made, stop, crashed = self.plans[0].deadline(), {}, 0, "", False
         note_signals()
         try:
             for plan in self.plans:
@@ -5308,7 +5321,14 @@ class Several:
                     break
                 put_back(plan.tables)
                 what, how = plan.terms(deadline)
-                run = runs[plan] = Run(*what, **how, say=headed(self.name(plan)))
+                try:
+                    run = runs[plan] = Run(*what, **how, say=headed(self.name(plan)))
+                except (RuntimeError, OSError) as e:
+                    if HURRY:
+                        break
+                    self.without[plan.root] = str(e)
+                    say(f"note: without {as_typed(plan.root)}: {e}")
+                    continue
                 run.attempt(run.prepare)
                 run.say = say
                 if run.stop:
@@ -5334,12 +5354,13 @@ class Several:
                 self.ended, made = run.over, made + len(run.made)
                 run.confess()
         except BaseException as e:
-            stop = f"crashed: {type(e).__name__}: {e}"
+            stop, crashed = f"crashed: {type(e).__name__}: {e}", True
             raise
         finally:  # also then, somebody may be waiting for a sign: see afterwards()
-            for run in runs.values():
-                run.close()
-            self.over(stop)
+            for plan, run in runs.items():  # each has a report: what a killed run has left there is only in that one
+                run.no_more(f"its turn has not come: {stop}", 1)
+                plan.record = run.end()
+            self.over(stop, crashed)
         return self.record
 
     def no_more(self, deadline: float | None) -> str:
@@ -5348,18 +5369,22 @@ class Several:
         return ("interrupted" if HURRY else self.ended or "the deadline has come" * late
                 or "the budget is used up" * (self.capacity <= 0))
 
-    def over(self, stop: str) -> None:
+    def over(self, stop: str, crashed: bool) -> None:
         """Say what all runs have brought together, and put their records into one document."""
-        runs = [plan.record for plan in self.plans if plan.record]
-        self.without |= {plan.root: f"its turn has not come: {stop}" for plan in self.plans if not plan.record}
+        runs, budget, ends = [plan.record for plan in self.plans if plan.record], self.budget, []
+        for plan in self.plans:
+            ends.append((plan.record["exit"], plan.record["stop"]) if plan.record else
+                        (1, self.without.setdefault(plan.root, f"its turn has not come: {stop}")))
+        codes, reasons = map(set, zip(*ends, strict=True))
+        begun = any(r["jobs"] for r in runs)
         say()
-        for plan in self.plans if any(r["jobs"] for r in runs) else ():
+        for plan in self.plans if begun else ():
             say(f"{self.name(plan)}: {in_short(plan.record) if plan.record else self.without[plan.root]}")
-        codes, reasons, budget = {r["exit"] for r in runs}, {r["stop"] for r in runs}, self.budget
-        code = 130 if HURRY else 2 if codes == {2} else int(any(codes) or len(runs) < len(self.plans))
-        if code == 2:
-            stop = reasons.pop() if len(reasons) == 1 else (
-                "needs setup: the tests of none of these repositories can judge the jobs")
+        code = 130 if HURRY else int(crashed or any(codes)) if begun or crashed else 2
+        if code == 2 and not stop:
+            stop = (reasons.pop() if len(reasons) == 1 else
+                    "needs setup: the tests of none of these repositories can judge the jobs" if codes == {2} else
+                    "no job could start in any of these repositories")
         say(f"done: {in_all(runs)}")
         say(f"spent: {budget.fmt(budget.spent)} of {budget.fmt(budget.total)} ({budget.spent / budget.total:.0%})"
             + BELL * sys.stdout.isatty())

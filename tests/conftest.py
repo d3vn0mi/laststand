@@ -134,6 +134,19 @@ def clean(root):
     return sh(root, "status", "--porcelain") == ""
 
 
+def full_disk(monkeypatch, folder, after=0):
+    """No record and no report can be written below this folder any more, once so many have been."""
+    ours, seen = laststand.write_whole, []
+
+    def write_whole(path, text):
+        if folder in path.parents:
+            seen.append(path)
+            if len(seen) > after:
+                raise OSError(28, "No space left on device")
+        ours(path, text)
+    monkeypatch.setattr(laststand, "write_whole", write_whole)
+
+
 def records(root):
     """The run records of a repository, oldest first."""
     runs = [json.loads(f.read_text(encoding="utf-8")) for f in laststand.state_dir(root).glob("run-*.json")]

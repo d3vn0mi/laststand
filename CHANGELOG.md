@@ -19,6 +19,9 @@ settled.
 
 ### Fixed
 
+- If the report of a run cannot be written, because the disk is full for example, the run now says all the same what it
+  has brought, what that has cost, and on which branch it is, and ends with exit code 1. Before, there was only the
+  error, and exit code 2, as if no job had started.
 - `scan`, `init` and the message about a folder that is none showed the name of a folder as it is. One with control
   characters in it, such as a cloned repository can bring along, could hide or fake lines in the terminal.
 

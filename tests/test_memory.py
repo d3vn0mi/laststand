@@ -1136,8 +1136,7 @@ def test_a_full_disk_leaves_the_last_record_whole(shop, calib, monkeypatch):
                 raise OSError(28, "No space left on device")
         return write_text(self, text, **options)
     monkeypatch.setattr(Path, "write_text", full)
-    with pytest.raises(OSError, match="No space left"):
-        do(shop, calib, monkeypatch, "todo")
+    assert do(shop, calib, monkeypatch, "todo")["exit"] == 1
     monkeypatch.undo()
     [r] = [json.loads(f.read_text("utf-8")) for f in (shop.parent / "home/repos").glob("*/run-*.json")]
     assert r["stop"] == "still running" and [j["verdict"] for j in r["jobs"]] == ["unverified"]

@@ -5,15 +5,16 @@ import re
 import signal
 import sys
 import time
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 import laststand
 import pytest
 import test_clean
-from laststand import Result, build_tasks, scan
+from laststand import Result, Run, build_tasks, scan
 
-from conftest import ctrl_c, records, sh, write
+from conftest import ctrl_c, full_disk, records, sh, write
+from test_memory import half_done, killed
 from test_parallel import Team
 
 NO_GIT = "it is not a git repository with at least one commit"
@@ -829,6 +830,88 @@ def test_if_no_tests_can_judge_no_job_starts(tested, capsys, monkeypatch):
     assert err.endswith("error: needs setup: the tests of none of these repositories can judge the jobs\n")
 
 
+@pytest.mark.parametrize("late", ["after the tests of the first one", "after those of all", "during them"])
+def test_if_the_time_is_up_before_the_first_turn_no_job_has_started(tested, capsys, monkeypatch, turns, late):
+    """For a script, that is something else than a run which has brought nothing: see the page about exit codes."""
+    roots, shift = [tested("one", 1), tested("two", 2, BROKEN if late == "after those of all" else CHECK)], [0]
+    monkeypatch.setattr(time, "time", lambda now=time.time: now() + shift[0])
+    prepare, trial = laststand.Run.prepare, laststand.Bench.run
+
+    def prepared(self):
+        prepare(self)
+        if self.root.name == "one" and late != "after those of all" or self.root.name == "two":
+            shift[0] = 3600
+
+    def tried(self, *args, **options):
+        shift[0] = 3600 * (late == "during them")
+        return trial(self, *args, **options)
+    monkeypatch.setattr(laststand.Run, "prepare", prepared)
+    monkeypatch.setattr(laststand.Bench, "run", tried)
+    monkeypatch.setattr(laststand, "run_claude", lambda *_, **__: pytest.fail("it has started"))
+    code, r, err = ran(capsys, *roots, "-b", "2M", "--only", "todo", "--test", WITH, "--deadline", "30m")
+    assert code == r["exit"] == 2 and turns == [] and not any(one["jobs"] for one in r["repositories"])
+    assert r["stop"] == "the deadline has come" and err.endswith("\nerror: the deadline has come\n")
+
+
+def test_no_job_has_started_if_each_has_another_reason(tested, capsys, monkeypatch, turns):
+    roots, move, full = [tested("one", 1, BROKEN), tested("two", 2)], laststand.Bench.move, ["two"]
+
+    def moved(self, commit):
+        if self.root.name in full:
+            raise RuntimeError("git worktree failed: no space left")
+        move(self, commit)
+    monkeypatch.setattr(laststand.Bench, "move", moved)
+    code, r, err = ran(capsys, *roots, "-b", "2M", "--only", "todo", "--test", WITH)
+    assert code == r["exit"] == 2 and [one["exit"] for one in r["repositories"]] == [2, 1] and turns == []
+    assert err.endswith("\nerror: no job could start in any of these repositories\n")
+    for root, one in zip(roots, r["repositories"], strict=True):
+        assert f"\nnote: without {root}: {one['stop']}\n" in err
+    full.append("one")  # now it is the same
+    code, r, err = ran(capsys, *roots, "-b", "2M", "--only", "todo", "--test", WITH)
+    assert code == r["exit"] == 2 and err.endswith(f"\nerror: {r['repositories'][0]['stop']}\n") and turns == []
+    assert "git worktree failed: no space left" in r["stop"]
+
+
+@pytest.mark.parametrize("over", [laststand.OVERAGE, laststand.LIMIT])
+def test_a_limit_is_not_forgotten_if_the_run_breaks_off_at_the_same_time(tmp_path, capsys, monkeypatch, turns, over):
+    """Nobody looks at the sessions any more then, and the next repository would go on paying for them."""
+    roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2), ("three", 3))]
+    look = laststand.Run.look
+
+    def work(folder, prompt, live):
+        live.over = over if "two" in str(folder) else ""
+        return todo(folder, prompt, live)
+
+    def looked(self):
+        if any(job.live.over for job in self.running):
+            raise OSError(28, "No space left on device")
+        look(self)
+    monkeypatch.setattr(laststand.Run, "look", looked)
+    Team(monkeypatch, work=work)
+    code, r, _ = ran(capsys, *roots, "-b", "2M", "--only", "todo", "-j", "1")
+    assert code == 1 and [turn.name for turn in turns] == ["one", "two"] and r["stop"] == over
+    assert r["repositories"][1]["stop"].startswith("crashed: OSError: ")
+
+
+def test_what_a_killed_run_has_left_is_in_a_report_even_if_no_turn_comes(tmp_path, capsys, monkeypatch, turns):
+    """It is saved before the first job starts, and only once. After that, nobody would find it."""
+    roots, work = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))], laststand.Run.work
+    killed(roots[1], half_done)
+
+    def slow(self):
+        work(self)
+        monkeypatch.setattr(time, "time", lambda now=time.time: now() + 600)
+    monkeypatch.setattr(laststand.Run, "work", slow)
+    code, r, _ = ran(capsys, *roots, "-b", "2M", "--executor", "mock", "--deadline", "10m")
+    last = r["repositories"][1]
+    [note] = last["notes"]
+    [patch] = re.findall(r"its changes: (\S+\.patch)", note)
+    assert code == 1 and "an earlier run was killed and has left changes" in note
+    assert last["stop"] == "its turn has not come: the deadline has come"
+    report = Path(last["report"])
+    assert "+y = 2" in (report.parent / patch).read_text("utf-8") and patch in report.read_text("utf-8")
+
+
 @pytest.mark.parametrize("over, result", [
     (laststand.LIMIT, Result(False, 100, 0.01, error=laststand.LIMIT, outage=True)),
     (laststand.OVERAGE, Result(True, 100, 0.01, "done")),  # that one was over before it could be stopped
@@ -846,11 +929,12 @@ def test_who_pays_is_the_same_for_all(tmp_path, capsys, monkeypatch, turns, over
     Team(monkeypatch, work=work)
     code, r, _ = ran(capsys, *roots, "-b", "2M", "--only", "todo")
     assert code == r["exit"] == 1 and [turn.name for turn in turns] == ["one", "two"]
-    assert [one["repo"] for one in r["repositories"]] == list(map(str, roots[:2])) and r["stop"] == why
-    assert r["left_out"] == [{"repo": str(roots[2]), "why": f"its turn has not come: {why}"}]
+    assert [one["repo"] for one in r["repositories"]] == list(map(str, roots)) and r["stop"] == why
+    last = r["repositories"][2]
+    assert (last["stop"], last["exit"], last["jobs"]) == (f"its turn has not come: {why}", 1, []) and not r["left_out"]
     out = call(capsys, "run", *roots, "-b", "2M", "--yes", "--only", "todo", "--again")[1].split("\nreport: ")[-1]
     assert f", stopped: {why}\n" in out.split(f"\nrepository 2 of 3: {roots[1]}: ")[1]
-    assert not records(roots[2]) and not laststand.copies_in(laststand.state_dir(roots[2]) / "bench")
+    assert not laststand.copies_in(laststand.state_dir(roots[2]) / "bench")
 
 
 def test_who_pays_is_asked_for_all_at_once(tmp_path, capsys, monkeypatch):
@@ -871,7 +955,8 @@ def test_whoever_interrupts_it_ends_all_of_it(tested, capsys, monkeypatch, turns
     assert (code, err) == (130, "") and [turn.name for turn in turns] == ["one"] and "`false`" not in out
     assert f"\nrepository 2 of 3: {roots[1]}: its turn has not come: interrupted\n" in out
     for root in roots:  # nothing stays behind
-        assert len(sh(root, "worktree", "list").splitlines()) == 1 and len(records(root)) == (root == roots[0])
+        [r] = records(root)
+        assert len(sh(root, "worktree", "list").splitlines()) == 1 and bool(r["jobs"]) == (root == roots[0])
 
 
 def test_whoever_interrupts_the_tests_ends_all_of_it(tested, capsys, monkeypatch, turns):
@@ -914,13 +999,55 @@ def test_what_goes_wrong_in_one_run_does_not_leave_the_others_open(tmp_path, cap
     assert r["exit"] == 1 and r["spent"] == pytest.approx(sum(spent)) and spent[1] > 0
 
 
+def test_a_report_that_cannot_be_written_takes_nobodys_turn(tmp_path, capsys, monkeypatch, turns):
+    """What the jobs of that one have cost counts all the same, and there is a branch to look at."""
+    roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2), ("three", 3))]
+    Team(monkeypatch, work=todo)
+    full_disk(monkeypatch, laststand.state_dir(roots[0]))
+    code, out, _ = call(capsys, "run", *roots, "-b", "2M", "--yes", "--only", "todo")
+    assert code == 1 and [turn.name for turn in turns] == ["one", "two", "three"]
+    [branch] = branches(roots[0])
+    end = out.split("\nreport: ")[-1]
+    assert (f"\nrepository 1 of 3: {roots[0]}: 0 verified, 2 unverified, 0 parked, on branch {branch}, crashed: OSError"
+            in end)
+    assert "\ndone: 0 verified, 9 unverified, 0 parked in 3 repositories\nspent: 180.0k tokens of 2.0M tokens (9%)" in end
+    code, r, _ = ran(capsys, *roots, "-b", "2M", "--only", "todo", "--again")
+    assert code == r["exit"] == 1 and r["spent"] == sum(one["spent"] for one in r["repositories"]) == 180_000
+    assert [len(one["jobs"]) for one in r["repositories"]] == [2, 3, 4]
+    assert "could not be completed: [Errno 28] No space" in r["repositories"][0]["notes"][-1]
+
+
+def test_a_run_that_cannot_begin_takes_nobodys_turn(tmp_path, capsys, monkeypatch, turns):
+    roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))]
+    full, make = ["one"], Run.__init__
+
+    def made(self, s, *args, **options):
+        if s.root in [str(root) for root in roots if root.name in full]:
+            raise OSError(28, f"No space left for {Path(s.root).name}")
+        make(self, s, *args, **options)
+    monkeypatch.setattr(laststand.Run, "__init__", made)
+    Team(monkeypatch, work=todo)
+    code, r, err = ran(capsys, *roots, "-b", "2M", "--only", "todo")
+    assert code == r["exit"] == 1 and [turn.name for turn in turns] == ["two"]
+    assert turns[0].may == pytest.approx(1_900_000)  # all of it, but for the reserve
+    assert r["left_out"] == [{"repo": str(roots[0]), "why": "[Errno 28] No space left for one"}]
+    assert f"\nnote: without {roots[0]}: [Errno 28] No space left for one\n" in err
+    full.append("two")
+    code, r, err = ran(capsys, *roots, "-b", "2M", "--only", "todo", "--again")
+    assert code == r["exit"] == 2 and r["repositories"] == [] and len(r["left_out"]) == 2 and len(turns) == 1
+    assert err.endswith("\nerror: no job could start in any of these repositories\n")
+
+
 def test_a_mistake_of_ours_is_raised_before_the_first_job_as_well(tmp_path, capsys, monkeypatch, turns):
     roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))]
+    told = []
     monkeypatch.setattr(laststand.Run, "rescue", lambda self: {}["ours"])
+    monkeypatch.setattr(laststand, "call_afterwards", lambda command, folder, record, budget: told.append(record))
     with pytest.raises(KeyError, match="ours"):
-        call(capsys, "run", *roots, "-b", "2M", "--yes", "--executor", "mock")
+        call(capsys, "run", *roots, "-b", "2M", "--yes", "--executor", "mock", "--after-run", "a sign")
     assert turns == [] and capsys.readouterr().out.endswith("\ndone: no job has started\n"
                                                             "spent: 0 tokens of 2.0M tokens (0%)\n")
+    assert [(r["exit"], r["stop"]) for r in told] == [(1, "crashed: KeyError: 'ours'")]
     assert [len(records(root)) for root in roots] == [1, 0]
 
 
@@ -962,7 +1089,7 @@ def test_once_the_time_is_over_nothing_else_begins(tmp_path, capsys, monkeypatch
     monkeypatch.setattr(laststand.Run, "work", slow)
     code, r, _ = ran(capsys, *roots, "-b", "2M", "--executor", "mock", "--deadline", "10m")
     assert code == 1 and [turn.name for turn in turns] == ["one"]
-    assert r["left_out"] == [{"repo": str(roots[1]), "why": "its turn has not come: the deadline has come"}]
+    assert r["repositories"][1]["stop"] == "its turn has not come: the deadline has come" and not r["left_out"]
 
 
 def test_jobs_that_one_repository_defines_run_only_there(tmp_path, capsys, monkeypatch):
