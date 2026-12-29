@@ -1334,6 +1334,12 @@ def rules(s: RepoScan, write: bool) -> str:
                "cannot run it yourself, so read carefully. Nothing new can be installed for it." if s.test else ""))
 
 
+def shown(diff: str, instead: str) -> str:
+    """A diff for a prompt. If its end is missing, that has to be said: a model takes what it sees for all there is."""
+    return f"\n\n```diff\n{diff}\n```" + (f"\nThe rest is missing, because it is too long. {instead}"
+                                          if len(diff) >= DIFF_LIMIT else "")
+
+
 def review_of(s: RepoScan, tip: str, made: list) -> str:
     """The prompt of the last job: what a run has committed, as entries of its record, and what the tests say."""
     log = ("log", *PLAIN_DIFF, "--reverse", "--abbrev=10", f"{s.base}..{tip}")
@@ -1341,9 +1347,7 @@ def review_of(s: RepoScan, tip: str, made: list) -> str:
     hidden = git_top(s.root, 5000, *log, "--format=commit %h", "--name-only", *ONLY_SECRETS)
     listed = "\n".join(f"{i}. {entry['commit'][:10]} {entry['title']}: {entry['status']}"
                        for i, entry in enumerate(made, 1))
-    return (f"{KINDS['commits'].prompt}\n\n{listed}\n\n```diff\n{diff}\n```"
-            + ("\nThe rest is missing, because it is too long. Read the files instead."
-               if len(diff) >= DIFF_LIMIT else "")
+    return (f"{KINDS['commits'].prompt}\n\n{listed}{shown(diff, 'Read the files instead.')}"
             + (f"\nNot shown, because these files may hold secrets:\n\n{hidden}\nSay so in the line of the commit: "
                "somebody has to look at them." if hidden else "") + rules(s, False))
 
@@ -1577,8 +1581,8 @@ def build_tasks(s: RepoScan, custom=(), custom_write=(), per_kind: int = 5, comm
             what = "last 10 commits" if new < 0 else many(min(new, 10), "new commit")
             key, signal, state, about = "recent", 0.9, "after", None if new else {}
         if s.diff.strip() or about == {}:
-            add("review", key, {"what": what, "state": state}, len(s.diff) / 4, signal, about,
-                below=f"\n\n```diff\n{s.diff}\n```", file="")
+            add("review", key, {"what": what, "state": state}, len(s.diff) / 4, signal, about, file="",
+                below=shown(s.diff, "Begin your report by saying which part you have seen."))
     for kind, k in KINDS.items():
         if kind in BUILT_IN["job"]:
             continue

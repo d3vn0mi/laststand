@@ -352,6 +352,20 @@ def test_the_review_of_recent_commits_only_gets_the_name_of_a_huge_file(repo):
     assert "Binary files a/data.json and b/data.json differ" in prompt and "+{}" not in prompt
 
 
+@pytest.mark.parametrize("committed", [True, False])
+def test_a_review_knows_that_its_diff_was_cut(repo, monkeypatch, committed):
+    """A model takes what it sees for all there is, and its report would not say that nobody has seen the rest."""
+    (repo / "src/beta.py").write_text("x = 1\n" * 1000)
+    if committed:
+        sh(repo, "commit", "-q", "-a", "-m", "long")
+    whole = review_prompt(repo)
+    assert whole.count("+x = 1") == 1000 and "is missing" not in whole
+    monkeypatch.setattr(laststand, "DIFF_LIMIT", 500)
+    cut = review_prompt(repo)
+    assert cut.count("+x = 1") < 100
+    assert "The rest is missing, because it is too long. Begin your report by saying which part you have seen." in cut
+
+
 def test_a_change_right_after_the_last_commit_is_reviewed(repo):
     """git goes by the size and the time of a file, unless its own notes are not any newer."""
     sh(repo, "config", "core.trustctime", "false")  # that one cannot be set here, and is another second now and then

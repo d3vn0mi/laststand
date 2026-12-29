@@ -84,8 +84,9 @@ A run does not buy what an earlier one has already done. A job is not offered ag
 The second rule also goes for work that you have thrown away, since it would probably come out the same. Jobs that have
 failed or were parked are offered again, and so is everything that you ask for with `--task` or `--write-task`. What
 `--smart` proposes is not compared with earlier runs either. The review of recent commits only covers those that have
-arrived since the last one, up to ten, and not those of the run itself, which has reviewed them. A file with a new name
-is a new file.
+arrived since the last one, up to ten, and not those of the run itself, which has reviewed them. If their diff has more
+than 200,000 characters, it only gets the beginning, with the newest commits, and is asked to say what it has seen. A
+file with a new name is a new file.
 
 A job of [your own kinds](jobs.md) looks at the file that its line names. If it names none, the job is done for good,
 until the line says something else. One without a line is about the whole repository.

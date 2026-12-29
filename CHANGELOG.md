@@ -8,6 +8,11 @@ settled.
 
 ## [Unreleased]
 
+### Fixed
+
+- The review of recent commits, or of uncommitted changes, knows when their diff was too long for one prompt, and is
+  asked to say which part it has seen. Before, its report could look like a review of everything.
+
 ## [0.2.1] - 2026-12-29
 
 Please update if a repository of yours has files with secrets in it, such as an SSH key or an `.npmrc`. 0.2.0 only keeps
