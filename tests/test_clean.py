@@ -149,6 +149,18 @@ def take(root, branch, how):
         sh(root, "commit", "-q", "-m", "all of it, corrected")
 
 
+@pytest.fixture
+def at(monkeypatch):
+    """From here on, the user commits so many hours from now. What a rebase copies was still written when it was."""
+    def at(hours):
+        for name in "GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE":
+            monkeypatch.setenv(name, f"@{time.time() + hours * 3600:.0f} +0000")
+        if not hours:
+            monkeypatch.delenv("GIT_AUTHOR_DATE")
+            monkeypatch.delenv("GIT_COMMITTER_DATE")
+    return at
+
+
 @pytest.mark.parametrize("how", ["fast-forward", "merge", "squash", "cherry-pick", "rebase", "brought up to date",
                                  "on a server"])
 def test_what_was_taken_over_can_go(shop, calib, monkeypatch, capsys, how):
@@ -275,6 +287,107 @@ def test_a_file_that_can_be_started_now_is_a_change_too(shop, calib, monkeypatch
     assert left(shop)[0] == [r["branch"]] * (not taken)
 
 
+@pytest.mark.parametrize("how", ["amend", "rebase", "squash", "bring up to date"])
+def test_a_fix_that_takes_back_a_mistake_of_the_user_stays(shop, calib, monkeypatch, capsys, at, how):
+    """The file is as it was before that mistake. So whoever looks for changes since then finds none, although nobody
+    has taken the fix over. It does not matter what becomes of the commit that the run began from."""
+    good = (shop / "src/a.py").read_text()
+    at(-24)
+    sh(shop, "switch", "-q", "-c", "feature")
+    write(shop, "src/a.py", good.replace("x + 1", "x - 1"))
+    write(shop, "src/new.py", "import a\n")
+    commit(shop, "a feature, with a mistake")
+    at(0)
+
+    def fix(folder, prompt, live):
+        if "src/a.py" in prompt:
+            write(folder, "src/a.py", good)
+    r = do(shop, calib, monkeypatch, "bughunt", work=fix)
+    assert sum(bool(j["commit"]) for j in r["jobs"]) == 1
+    if how == "amend":
+        sh(shop, "commit", "-q", "--amend", "-m", "a feature")
+    sh(shop, "switch", "-q", "main")
+    write(shop, "more.py", "x = 1\n")
+    commit(shop, "a colleague")
+    if how == "rebase":
+        sh(shop, "rebase", "-q", "main", "feature")
+    elif how == "squash":
+        sh(shop, "merge", "-q", "--squash", "feature")
+        commit(shop, "a feature (#1)")
+        sh(shop, "branch", "-D", "feature")
+    elif how == "bring up to date":
+        sh(shop, "switch", "-q", r["branch"])
+        sh(shop, "merge", "-q", "--no-edit", "main")
+        sh(shop, "switch", "-q", "main")
+    before = left(shop)
+    code, out, _ = clean(capsys, shop, "-y")
+    assert (code, left(shop)) == (0, before), out
+
+
+def test_what_others_had_before_the_run_is_not_taken_over(shop, calib, monkeypatch, capsys, at):
+    """The run goes back to the version before last. A rebase makes new commits for all of them."""
+    at(-24)
+    for text in "# Better\n", "# Best\n":
+        write(shop, "README.md", text)
+        commit(shop, text)
+    at(0)
+    better_readme(shop, calib, monkeypatch)
+    sh(shop, "switch", "-q", "-c", "other", "HEAD~2")
+    write(shop, "more.py", "x = 1\n")
+    commit(shop, "a colleague")
+    sh(shop, "rebase", "-q", "other", "main")
+    before = left(shop)
+    code, out, _ = clean(capsys, shop, "-y")
+    assert (code, left(shop)) == (0, before), out
+
+
+@pytest.mark.parametrize("last", ["on the branch", "on main"])
+def test_the_last_word_counts(shop, calib, monkeypatch, capsys, at, last):
+    """The user goes on with the branch, and with main as well."""
+    r = better_readme(shop, calib, monkeypatch)
+    for hours, branch, texts in [(1 if last == "on main" else 2, r["branch"], ["# Best\n"]),
+                                 (2 if last == "on main" else 1, "main", ["# Best\n", "# Different\n"])]:
+        at(hours)
+        sh(shop, "switch", "-q", branch)
+        for text in texts:
+            write(shop, "README.md", text)
+            commit(shop, text)
+    before = left(shop)
+    code, out, _ = clean(capsys, shop, "-y")
+    assert (code, left(shop)) == (0, before if last == "on the branch" else ([], [])), out
+
+
+def test_what_the_user_has_taken_out_again_is_not_missed(shop, calib, monkeypatch, capsys):
+    """They want the work, but not that of the last job."""
+    r = do(shop, calib, monkeypatch, "bughunt")
+    sh(shop, "switch", "-q", r["branch"])
+    sh(shop, "revert", "--no-edit", r["tip"])
+    sh(shop, "switch", "-q", "main")
+    take(shop, r["branch"], "squash")
+    assert clean(capsys, shop, "-y")[0] == 0 and left(shop) == ([], [])
+
+
+def test_a_new_version_of_a_submodule_counts_whatever_the_settings_say(shop, calib, monkeypatch, capsys):
+    """Nobody can see that one in a diff if the repository says so."""
+    old, new = sh(shop, "rev-parse", "HEAD"), "1234567" * 5 + "12345"
+    sh(shop, "update-index", "--add", "--cacheinfo", f"160000,{old},lib")
+    write(shop, ".gitmodules", '[submodule "lib"]\npath = lib\nurl = ./lib\nignore = all\n')
+    sh(shop, "add", ".gitmodules")
+    sh(shop, "commit", "-q", "-m", "lib")
+    r = do(shop, calib, monkeypatch, "bughunt")
+    for branch, what in (r["branch"], "the new lib"), ("main", "all but the new lib"):
+        sh(shop, "switch", "-q", branch)
+        if branch == "main":
+            sh(shop, "checkout", r["tip"], "--", "src")
+        else:
+            sh(shop, "update-index", "--cacheinfo", f"160000,{new},lib")
+        sh(shop, "commit", "-q", "-m", what)
+    assert sh(shop, "ls-tree", "--object-only", r["branch"], "lib") == new
+    before = left(shop)
+    code, out, _ = clean(capsys, shop, "-y")
+    assert (code, left(shop)) == (0, before), out
+
+
 def test_work_that_the_user_has_corrected_first_can_go(shop, calib, monkeypatch, capsys):
     r = do(shop, calib, monkeypatch, "bughunt")
     take(shop, r["branch"], "corrected")
@@ -329,7 +442,9 @@ def test_what_nobody_has_a_record_of_goes_only_if_nothing_is_lost(shop, calib, m
     sh(shop, "branch", "-D", r["branch"])
     assert clean(capsys, shop)[1][1] == f"remove: 4 files of run {r['stamp']}: nobody knows any more what it has made"
     sh(shop, "branch", r["branch"], "kept")
-    take(shop, r["branch"], "squash")
+    take(shop, r["branch"], "squash")  # nobody knows where the work began, so nobody can compare it
+    assert clean(capsys, shop, "-y")[0] == 0 and left(shop) == before
+    sh(shop, "merge", "-q", "--no-edit", r["branch"])
     assert clean(capsys, shop, "-y")[0] == 0 and left(shop) == ([], [])
 
 
@@ -521,7 +636,7 @@ def test_whoever_interrupts_it_later_keeps_the_rest(shop, calib, monkeypatch, ca
     assert branches == [second["branch"]] and len(files) == 2 and all(second["stamp"] in name for name in files)
 
 
-@pytest.mark.parametrize("question, code", [("for-each-ref", 2), ("worktree", 2), ("rev-list", 2), ("merge-base", 0),
+@pytest.mark.parametrize("question, code", [("for-each-ref", 2), ("worktree", 2), ("rev-list", 2),
                                             ("diff-tree", 0), ("log", 0)])
 def test_if_git_does_not_answer_nothing_goes(shop, calib, monkeypatch, capsys, question, code):
     """In some copies of a repository, git does not have all that it needs to compare files. That goes for one branch,
@@ -672,14 +787,14 @@ def test_the_example_on_the_page_is_a_real_one(shop, monkeypatch, capsys, asked)
     state = laststand.state_dir(shop)
 
     def a_run(stamp, commits, answers, patches=0):
-        branch, jobs = f"laststand/{stamp}", []
+        branch, jobs, base = f"laststand/{stamp}", [], sh(shop, "rev-parse", "HEAD")
         sh(shop, "switch", "-q", "-c", branch)
         for n in range(commits):
             write(shop, f"src/{stamp}-{n}.py", f"x = {n}\n")
             commit(shop)
             jobs.append({"commit": sh(shop, "rev-parse", "HEAD")})
         sh(shop, "switch", "-q", "main")
-        write(state, f"run-{stamp}.json", json.dumps({"jobs": jobs}))
+        write(state, f"run-{stamp}.json", json.dumps({"jobs": jobs, "branch": branch, "base": base, "began": 0}))
         write(state, f"report-{stamp}.md")
         for n in range(answers + patches):
             write(state, f"out/{stamp}-todo-{n}.{'txt' if n < answers else 'patch'}")

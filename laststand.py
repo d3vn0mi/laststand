@@ -4121,8 +4121,11 @@ class Rest:
     def judge(self, state: Path, root: Path, used: dict, everything: bool) -> list:
         """Decide about it. Returns its parts: a branch can go before the files. `used` says in which folder a branch is
         checked out."""
-        made = commits_of(state, self.stamp)
-        missing = {name: not_taken_over(root, end) for name, end in {**self.away, **self.branches}.items()}
+        runs = runs_of(state, self.stamp)
+        made = set().union(*(run.commits for run in runs))
+        missing = {name: not_taken_over(root, end, next(
+            (run for run in runs if end in run.commits or run.branch and name.endswith(run.branch)), None))
+            for name, end in {**self.away, **self.branches}.items()}
         commits = set().union(*missing.values())
         self.open = {name: end for name, end in self.branches.items() if missing[name]}
         if commits:
@@ -4134,10 +4137,10 @@ class Rest:
         elif made:
             self.why = "its branch is gone"
         else:
-            self.why = "nobody knows any more what it has made" if made is None else "it has made no commits"
+            self.why = "it has made no commits" if runs else "nobody knows any more what it has made"
         if places := [used[name] for name in self.branches if name in used]:
             self.why = f"it is checked out in {one_line(places[0])}"
-        elif not set(self.open.values()) <= (made or set()):
+        elif not set(self.open.values()) <= made:
             self.why += ", and the last one is not from a run here"
         elif commits and not everything:
             self.more = True
@@ -4186,30 +4189,47 @@ def amount(branches: int, files: int) -> str:
     return " and ".join(many(n, what) for n, what in ((branches, "branch"), (files, "file")) if n)
 
 
-def commits_of(state: Path, stamp: str) -> set | None:
-    """The commits that a run has made, from its record. None if there is no record."""
-    made = None
+class Made(NamedTuple):
+    """What a run has written down about itself."""
+    commits: set
+    branch: str  # the last one, if it had to leave the first
+    base: str  # the commit that it began from
+    began: int
+
+
+def runs_of(state: Path, stamp: str) -> list:
+    """What there is to know about the runs that began then."""
+    runs = []
     for file in state.glob(f"run-{stamp}*.json"):
         with contextlib.suppress(Exception):  # it is not a whole one, or not one of ours
-            jobs = json.loads(file.read_text(encoding="utf-8"))["jobs"]
-            made = (made or set()) | {j["commit"] for j in jobs if j["commit"]}
-    return made
+            r = json.loads(file.read_text(encoding="utf-8"))
+            base = r.get("base", "")  # version 0.1 did not say
+            runs.append(Made({j["commit"] for j in r["jobs"] if j["commit"]}, r["branch"],
+                             base if re.fullmatch("[0-9a-f]{40,64}", base) else "", int(r.get("began", 0))))
+    return runs
 
 
-def not_taken_over(root, end: str) -> set:
-    """The commits up to this one that are only in branches of laststand. None if the others have had every file that
-    they change just as this one leaves it: a commit that was squashed, rebased or cherry-picked has another name, but
-    it leaves the same files."""
-    listed = git(root, "rev-list", "--boundary", end, "--not", *THEIRS, "--", check=True).split()
-    edges = [name[1:] for name in listed if name.startswith("-")]
-    raw = ("--raw", "-z", "--no-abbrev", "--no-renames")
+def not_taken_over(root, end: str, run: Made | None) -> set:
+    """The commits up to this one that are only in branches of laststand. None if the user has taken the work over in
+    another way: a commit that was squashed, rebased or cherry-picked has another name, but it leaves the same files.
+
+    So for each file that is not as it was where the run began, there must be a commit in another branch that leaves it
+    just like this. It must have come after the last one of this branch, and it must have been written since the run
+    began. If others had such a file before, that says nothing: the run may have gone back to it for a reason."""
+    listed = set(git(root, "rev-list", end, "--not", *THEIRS, "--", check=True).split())
+    if not (listed and run and run.base):
+        return listed
     # If git cannot tell any of this, it says nothing. Then they count as not taken over.
-    if edges and (start := git(root, "merge-base", "--octopus", *edges)):
-        left = set(AS_LEFT.findall(git(root, "diff-tree", "-r", *raw, start, end, "--")))
-        log = git(root, "-c", "diff.relative=false", "log", *raw, "--format=", *THEIRS, f"^{start}", "--")
-        if left and left <= set(AS_LEFT.findall(log)):
+    raw = ("--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none")
+    made = set(AS_LEFT.findall(git(root, "diff-tree", "-r", *raw, run.base, end, "--")))
+    dates = git(root, "log", "--no-merges", "--format=%ct", end, "--not", run.base, *THEIRS, "--").split()
+    if made and dates:
+        log = git(root, "-c", "diff.relative=false", "log", *raw, "--format=%x01%at",
+                  f"--since=@{max(map(int, dates))} +0000", *THEIRS, f"^{run.base}", "--")
+        if made <= {file for written, files in re.findall(r"\x01(\d+)\0([^\x01]*)", log)
+                    if int(written) >= run.began for file in AS_LEFT.findall(files)}:
             return set()
-    return {name for name in listed if not name.startswith("-")}
+    return listed
 
 
 def left_here(root: Path, state: Path, everything: bool) -> list:
