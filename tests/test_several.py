@@ -753,3 +753,38 @@ def test_what_starts_afterwards_starts_once(tmp_path, capsys, monkeypatch):
     assert env["LASTSTAND_SUMMARY"] == ("0 verified, 3 unverified, 0 parked, 2 without a change in 2 repositories, "
                                         "100.0k tokens of 2.0M tokens spent")
     assert laststand.Path(folder).samefile(tmp_path)
+
+
+# ----------------------------------------------------------------- the pages
+
+PAGES = laststand.Path(laststand.__file__).with_name("docs")
+
+
+def test_every_name_in_a_document_about_several_is_explained(tmp_path, capsys):
+    """And no other one is."""
+    one, two, old = sized(tmp_path, "one", 1), sized(tmp_path, "two", 2), tmp_path / "old"
+    old.mkdir()
+    page = (PAGES / "scripts.md").read_text(encoding="utf-8").split("\n### Several repositories\n")[1].split("\n#")[0]
+    table, added = page.split("\n\n`plan` adds ")
+    for_plan, for_run = added.split(". There, they are ")[0].split("`run` adds")
+    every = {"version", "repositories", "left_out"}
+    assert set(re.findall(r"^\| `(\w+)` \|", table, re.M)) == every
+    names = {"scan": set(), "plan": set(re.findall(r"`(\w+)`", for_plan)), "run": set(re.findall(r"`(\w+)`", for_run))}
+    for cmd, args in ("scan", []), ("plan", ["-b", "2M"]), ("run", ["-b", "2M", "--executor", "mock", "-y"]):
+        code, out, _ = call(capsys, cmd, one, two, old, *args, "--json")
+        found = json.loads(out)
+        assert code == 0 and set(found) == every | names[cmd] and set(found["left_out"][0]) == {"repo", "why"}
+        alone = json.loads(call(capsys, cmd, one, *args, "--json", *(["--again"] if cmd == "run" else []))[1])
+        assert len(found["repositories"]) == 2 and all(set(part) == set(alone) for part in found["repositories"])
+
+
+def test_the_numbers_on_the_page_add_up():
+    """Those in the example: a reader may want to check the rule with them."""
+    page = (PAGES / "how-it-works.md").read_text(encoding="utf-8").split("\n## Several repositories\n")[1]
+    [[needs, in_all], *each] = [(float(needs), float(may)) for needs, may in re.findall(
+        r"^plan: .* for ([\d.]+)k tokens of the ([\d.]+)k tokens", page, re.M)]
+    assert len(each) == 3 and sum(needs for needs, _ in each) == pytest.approx(needs, abs=0.2)
+    left = in_all
+    for still, (needs, may) in zip((3, 2, 1), each, strict=True):
+        assert needs <= may == pytest.approx(left / still, abs=0.1)
+        left -= needs

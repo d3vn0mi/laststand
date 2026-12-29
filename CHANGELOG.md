@@ -8,6 +8,15 @@ settled.
 
 ## [Unreleased]
 
+### Added
+
+- `scan`, `plan`, `run` and `clean` take several repositories, such as
+  `laststand run ~/code/shop ~/code/site -b 3M --deadline 2h`. The budget, the deadline, the limit of commits and the
+  question are for all of them together. They get their turns one after the other, and what one does not need goes on to
+  the next.
+  [Several repositories](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#several-repositories) has
+  the rules.
+
 ## [0.3.0] - 2026-12-29
 
 Runs leave branches and files behind. One command now finds those that you no longer need, and removes them once you
