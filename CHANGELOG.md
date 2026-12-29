@@ -45,7 +45,8 @@ settled.
   characters in it, such as a cloned repository can bring along, could hide or fake lines in the terminal.
 - If no job of a run could start, because the tests took until the deadline for example, the exit code is now 2, and
   the last line says why. It was 1, as if jobs had brought nothing.
-- In a folder that has been deleted in the meantime, laststand now says so. Before, it ended with a traceback.
+- A folder that has been deleted in the meantime, one with a name that is not valid UTF-8, and a link that leads to
+  itself now have a message. Before, laststand ended with a traceback.
 
 ## [0.3.0] - 2026-12-29
 

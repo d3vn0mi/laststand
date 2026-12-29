@@ -144,6 +144,24 @@ def test_a_folder_that_is_not_there_ends_it_before_it_begins(tmp_path, capsys, c
     assert (code, out, err) == (2, "", f"error: {tmp_path / 'twoo'} is not a directory\n")
 
 
+@pytest.mark.skipif(laststand.WINDOWS, reason="a link needs special rights there")
+def test_a_link_that_leads_to_itself_is_no_folder(tmp_path, capsys):
+    (tmp_path / "loop").symlink_to("loop")
+    assert call(capsys, "scan", tmp_path / "loop") == (2, "", f"error: {tmp_path / 'loop'} is not a directory\n")
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="no other system allows such a name")
+def test_a_folder_whose_name_is_no_text_only_leaves_out_itself(tmp_path, capsys):
+    one, odd = a_repo(tmp_path, "one"), a_repo(tmp_path, os.fsdecode(b"caf\xe9"))
+    why = "the path of this folder is not valid UTF-8, and laststand cannot work with that\n"
+    for typed in ("scan",), ("plan", "-b", "2M"), ("run", "-b", "2M", "--executor", "mock", "-y", "--no-test"):
+        code, out, err = call(capsys, *typed, odd, one)
+        assert (code, err) == (0, "") and f"\nnote: without {tmp_path / 'caf'}: {why}" in out
+        assert call(capsys, *typed, odd) == (2, "", f"error: {why}")
+    code, out, err = call(capsys, "clean", "--all", "--yes", odd, one)
+    assert (code, err) == (2, f"error: {why}") and "\nremoved: " in out
+
+
 @pytest.mark.skipif(laststand.WINDOWS, reason="nobody can remove a folder there that somebody is in")
 def test_only_a_whole_path_works_in_a_folder_that_is_gone(tmp_path, capsys, monkeypatch):
     one, two, gone = a_repo(tmp_path, "one"), a_repo(tmp_path, "two"), tmp_path / "gone"
