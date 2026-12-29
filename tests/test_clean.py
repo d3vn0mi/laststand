@@ -385,6 +385,15 @@ def test_what_came_in_from_others_does_not_keep_a_branch(shop, calib, monkeypatc
     assert (code, left(shop)) == (0, ([], [])), out
 
 
+def test_any_folder_of_the_repository_will_do(shop, calib, monkeypatch, capsys):
+    """It is about all of it, also if the settings say that a log only shows what is in this folder."""
+    sh(shop, "config", "diff.relative", "true")
+    r = do(shop, calib, monkeypatch, "bughunt")
+    take(shop, r["branch"], "squash")
+    code, out, _ = clean(capsys, shop / "src", "-y")
+    assert (code, left(shop)) == (0, ([], [])), out
+
+
 def taken_but_for(root, branch, *names):
     """The user has all files of a branch, but for these."""
     sh(root, "switch", "-q", "main")
