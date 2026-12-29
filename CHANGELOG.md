@@ -15,7 +15,8 @@ settled.
   it said that this would pay, while the jobs went through your Claude plan, or failed if there was none. If nobody is
   logged in without these settings, the run now says so and does not start.
 - The same with a settings file that you give to the jobs yourself, with `--settings` in `LASTSTAND_CLAUDE_ARGS`: a key
-  or a cloud that it names pays, and now the plan says so.
+  or a cloud that it names pays, and now the plan says so. It takes the whole path of that file, or one that begins with
+  `~`. The sessions took a relative one for a file of the repository.
 - A token that is not in the environment, but in settings or in an Anthropic profile, such as that of `ant auth login`,
   is called that. It was "the token in your environment", and that it is probably billed per token went unsaid.
 

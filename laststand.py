@@ -2010,10 +2010,7 @@ PER_TOKEN = "billed per token"  # what preflight() says about an account that ha
 def logged_in(*options: str) -> dict:
     """What `claude auth status` says, or nothing if that is no usable answer. It also names the user and their
     organization: never print it whole."""
-    extra, named = extra_args(), []
-    for word, value in itertools.zip_longest(extra, extra[1:]):  # a file for the jobs can name another payer
-        if word.startswith("--settings=") or word == "--settings" and value:
-            named = [word if "=" in word else f"{word}={value}"]  # in one word, or a list could go on with the next one
+    named = [word for word in extra_args() if word.startswith("--settings=")]  # those can name another payer
     try:
         auth = json.loads(claude_cli([*options, *named, "auth", "status"]).stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -2040,7 +2037,7 @@ def preflight() -> tuple[str, str]:
     if not auth.get("loggedIn"):
         return "", ("`claude` is only logged in by your own settings of it (`env` or `apiKeyHelper`), and no job reads "
                     "those. Set the same in the environment, or give the jobs a file with it: "
-                    "LASTSTAND_CLAUDE_ARGS='--settings FILE'" if logged_in().get("loggedIn") else
+                    "LASTSTAND_CLAUDE_ARGS='--settings ~/FILE'" if logged_in().get("loggedIn") else
                     "claude is not logged in: run `claude` once to log in")
     if method == "claude.ai":
         return f"your Claude {auth.get('subscriptionType') or ''} plan".replace("  ", " "), ""
@@ -2211,12 +2208,25 @@ def status() -> dict:
 
 
 def extra_args() -> list:
-    """What LASTSTAND_CLAUDE_ARGS adds to every session."""
-    text = os.environ.get("LASTSTAND_CLAUDE_ARGS", "")
+    """What LASTSTAND_CLAUDE_ARGS adds to every session. Settings can choose who pays, and which server gets the code.
+    So a file of them has to be the same from everywhere: a relative path would lead to one of the repository."""
+    text, extra = os.environ.get("LASTSTAND_CLAUDE_ARGS", ""), []
     try:
-        return shlex.split(text.replace("\\", "\\\\") if WINDOWS else text)  # it would eat the backslashes of a path
+        words = iter(shlex.split(text.replace("\\", "\\\\") if WINDOWS else text))  # it would eat those of a path
     except ValueError as e:
         raise RuntimeError(f"LASTSTAND_CLAUDE_ARGS: {e}") from None
+    for word in words:
+        option, _, value = word.partition("=")
+        if option == "--settings":
+            value = value or next(words, "")
+            if not value.startswith("{"):  # or it is the settings themselves
+                value = os.path.expanduser(value)
+                if not (Path(value).is_absolute() and os.path.isfile(value)):
+                    raise RuntimeError("LASTSTAND_CLAUDE_ARGS: --settings takes the whole path of a file, and "
+                                       f'"{one_line(value)}" is none')
+            word = f"{option}={value}"
+        extra.append(word)
+    return extra
 
 
 def run_claude(prompt: str, cwd, model: str, write: bool, max_usd: float, timeout: float,
