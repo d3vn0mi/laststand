@@ -4209,11 +4209,10 @@ def runs_of(state: Path, stamp: str) -> list:
     """What there is to know about the runs that began then."""
     runs = []
     for file in state.glob(f"run-{stamp}*.json"):
-        with contextlib.suppress(Exception):  # it is not a whole one, or not one of ours
+        with contextlib.suppress(Exception):  # not a whole one, or one of version 0.1, which did not name the commits
             r = json.loads(file.read_text(encoding="utf-8"))
-            base = r.get("base", "")  # version 0.1 did not say
-            runs.append(Made({j["commit"] for j in r["jobs"] if j["commit"]}, r["branch"],
-                             base if re.fullmatch("[0-9a-f]{40,64}", base) else "", int(r.get("began", 0))))
+            base = r["base"] if re.fullmatch("[0-9a-f]{40,64}", r["base"]) else ""
+            runs.append(Made({j["commit"] for j in r["jobs"] if j["commit"]}, r["branch"], base, int(r["began"])))
     return runs
 
 

@@ -453,8 +453,8 @@ the run began. What others had before does not count: a run can take back a mist
 once.
 
 So a branch can stay although you have its work: if you have changed the same files as well, if you have put the work
-into an older commit of yours, or if there is no record of the run. Then delete it yourself with `git branch -D`, and
-`clean` takes the rest.
+into an older commit of yours, or if there is no record of the run. The records of version 0.1 do not say enough either.
+Then delete it yourself with `git branch -D`, and `clean` takes the rest.
 
 A question can wait for hours. So `clean` looks at everything again once you have answered. What is not the same any
 more stays, and the exit code is 2. If git cannot read the repository, nothing goes.

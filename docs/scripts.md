@@ -21,8 +21,8 @@ repository with tests needs `--test` or `--no-test` as well, and what a `laststa
 
 `laststand clean --yes` [tidies up after old runs](how-it-works.md#cleaning-up). Work that is in no other branch stays,
 unless you add `--all`. It ends with `0` if all that can go is gone, or if there was nothing, and with `2` if it could
-not remove something: a line says what, and why. Without `--yes`, it lists in a script what could go, removes nothing,
-and ends with `2` as well.
+not remove something, or if git cannot read the repository: a line says what, and why. Without `--yes`, it lists in a
+script what could go, removes nothing, and ends with `2` as well.
 
 ## For programs: `--json`
 

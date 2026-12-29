@@ -545,11 +545,12 @@ def test_one_branch_of_a_run_that_is_the_users_keeps_the_others(shop, calib, mon
 
 
 def test_a_record_can_be_none(shop, calib, monkeypatch, capsys):
-    """The disk was full, or it is from another program."""
+    """The disk was full, or it is from another program. Or from version 0.1, which did not name the commits."""
     r = do(shop, calib, monkeypatch, "bughunt")
     [record] = laststand.state_dir(shop).glob("run-*.json")
     before = left(shop)
-    for text in "", "[1]", '{"jobs": [1]}':
+    old = json.dumps({"stamp": r["stamp"], "branch": r["branch"], "jobs": [{"id": "a", "status": "ok (committed)"}]})
+    for text in "", "[1]", '{"jobs": [1]}', old:
         record.write_text(text)
         code, out, _ = clean(capsys, shop, "-y", "--all")
         assert (code, left(shop)) == (0, before) and "is not from a run here" in out[1]
