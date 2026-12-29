@@ -3282,8 +3282,7 @@ class Run:
             self.halt("interrupted", 130, "interrupted")
         for job in self.running:
             if job.live.over:
-                self.over = job.live.over
-                self.halt(f"stopped: {self.over}", 1, self.over)
+                self.halt(f"stopped: {job.live.over}", 1, job.live.over)
 
     def no_more(self, stop: str, code: int) -> None:
         """Start no other job. The first reason for that is the one to report."""
@@ -3417,7 +3416,7 @@ class Run:
 
     def book(self, job: Job) -> None:
         """Book what a session has cost, and write down what it has said."""
-        self.over = self.over or job.live.over  # if the run breaks off, nobody has looked
+        self.over = self.over or job.live.over  # here, because each session gets here, even if the run breaks off
         res, task, entry = job.future.result(), job.task, job.entry
         said = printable(res.text).strip()
         if res.ok and not (said or task.write):
