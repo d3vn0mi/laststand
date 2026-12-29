@@ -51,6 +51,7 @@ WINDOWS = os.name == "nt"
 VERSION = "0.3.0"
 HOME = Path(os.environ.get("LASTSTAND_HOME") or Path.home() / ".laststand").expanduser().absolute()
 MIN_CLAUDE = (2, 1, 248)  # first Claude Code release with --restricted
+MIN_NAMED = (2, 1, 286)  # the first one that never calls an API account a plan. A [login.NAME] has to be sure of that
 PROGRESS = 60  # seconds between two lines about a running job
 GRACE = 10  # seconds that a session, or git, gets to end by itself once the user wants the run to end
 ESTIMATES = "dollar figures are estimates at API list prices"  # Claude Code computes them, nobody bills them
@@ -570,12 +571,14 @@ class Budget:
     total: float
     spent: float = 0.0
     top: float = MODELS["opus"]["price"]  # list price of that strongest model
+    others: tuple = ()  # models that other repositories of the same call can use
 
     def cost(self, tokens: float, usd: float, model: str) -> float:
         return usd if self.unit == "usd" else tokens * (MODELS[model]["price"] / self.top)
 
     def counting(self, models: list) -> str:
         """How tokens are counted, in words. Empty if there is nothing to explain."""
+        models = list(dict.fromkeys([*models, *self.others]))
         top = max(models, key=lambda m: MODELS[m]["price"])
         rates = ", ".join(f"a {m} token is {self.cost(1, 0, m):g}" for m in models if m != top)
         return f"tokens count at the price of {top}: {rates}" if rates and self.unit == "tokens" else ""
@@ -1718,7 +1721,7 @@ def goal_affinity(goal: str, kind: str) -> float:
 def price(tasks: list, goal: str, budget: Budget, models: list, calib: Calibration,
           done_per_kind: dict | None = None, past: Past | None = None) -> None:
     """Fill task.value and task.options (one option per allowed model)."""
-    budget.top = max(MODELS[m]["price"] for m in models)
+    budget.top = max(MODELS[m]["price"] for m in (*models, *budget.others))
     factors = {}
     for t in tasks:
         # An oracle score sits on the same 0..3 scale as the keyword match it replaces.
@@ -2019,8 +2022,9 @@ PER_TOKEN = "billed per token"  # what preflight() says about an account that ha
 def preflight(login: Login) -> tuple[str, str]:
     """(who pays for the jobs, why no job could start). Asks the CLI two free questions.
     The answer also names the user and their organization: never print it whole."""
-    nobody, table = "claude is not logged in: run `claude` once to log in", f"[login.{login.name}]"
+    nobody, needed, table = "claude is not logged in: run `claude` once to log in", MIN_CLAUDE, ""
     if login.name:
+        needed, table = MIN_NAMED, f"[login.{login.name}]"
         nobody = (f"nobody is logged in for {table}. To do so, run `claude` once with "
                   f"CLAUDE_CONFIG_DIR={login.folder}")
         if not login.folder.is_dir():  # `claude` would make it
@@ -2028,18 +2032,20 @@ def preflight(login: Login) -> tuple[str, str]:
     try:
         version = claude_cli(["--version"], login).stdout
         auth = json.loads(claude_cli(["auth", "status"], login).stdout)
-        method, used = auth.get("authMethod"), Path(auth.get("configDirectory") or login.folder or "")
+        method, used = auth.get("authMethod"), auth.get("configDirectory")
     except FileNotFoundError as e:
         return "", str(e)
-    except (OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
         if login.name:
             return "", f"`claude auth status` gave no usable answer about {table}, so nobody knows who would pay"
         return "unknown (`claude auth status` gave no usable answer)", ""
     found = tuple(int(n) for n in re.findall(r"\d+", version)[:3])
-    if found < MIN_CLAUDE:
-        return "", (f"Claude Code {'.'.join(map(str, MIN_CLAUDE))} or later is needed, "
+    if found < needed:
+        return "", (f"Claude Code {'.'.join(map(str, needed))} or later is needed{f' for {table}' if table else ''}, "
                     f"this is {'.'.join(map(str, found)) or 'unknown'}: run `claude update`")
-    if login.name and not same_folder(used, login.folder):  # it is a script that decides about the folder itself
+    if login.name and not (used and isinstance(used, str)):
+        return "", f"`claude` does not say which folder it uses, and it has to be that of {table}"
+    if login.name and not same_folder(Path(used), login.folder):  # a script of that name, or its settings, can do that
         return "", f"`claude` uses {used} here, and not the folder of {table}"
     if not auth.get("loggedIn"):
         return "", nobody
@@ -2169,14 +2175,16 @@ def how_full(windows: list, paid: bool, payer: str) -> list:
     return [f"  {line}" for line in lines]
 
 
-def time_to_burn(windows: list) -> str:
+def time_to_burn(*logins: list) -> str:
     """How long a run can take that spends all it can, for --deadline: until the next reset that a job can make, and 2h
-    at most, to begin with. Empty if the week is over before that, because then it would use up the next one."""
-    left = [(w.resets - time.time()) / 60 for w in shared(windows)]
-    if left and left[-1] < 15:
-        return ""
-    minutes = min([120, *(m for m in left if m >= 15)])
-    return f"{int(minutes)}m" if minutes < 120 else "2h"
+    at most, to begin with. Empty if the week is over before that, because then it would use up the next one. This takes
+    the windows of each login that pays."""
+    minutes = []
+    for windows in logins:
+        left = [(w.resets - time.time()) / 60 for w in shared(windows)]
+        if not left or left[-1] >= 15:
+            minutes += [120, *(m for m in left if m >= 15)]
+    return "" if not minutes else f"{int(min(minutes))}m" if min(minutes) < 120 else "2h"
 
 
 @dataclass(frozen=True)
@@ -2198,6 +2206,10 @@ class Login:
     @functools.cached_property
     def windows(self) -> tuple[list, bool]:
         return usage(self.who[0], self)
+
+    def about(self) -> str:
+        """Both, for the user to read."""
+        return "\n".join([f"paid by: {self.who[0]}", *how_full(*self.windows, self.who[0])])
 
 
 def same_folder(one: Path, other: Path) -> bool:
@@ -2239,7 +2251,7 @@ def login_for(root: Path, logins: list) -> Login:
 
 
 class NoStart(RuntimeError):
-    """Why no job can start, whatever the repository."""
+    """Why this login cannot pay for any job, whatever the repository."""
 
 
 def status() -> dict:
@@ -3563,6 +3575,7 @@ class Run:
         """The run record and the report. Written after every job: even a killed run leaves them."""
         budget = self.budget
         r = dict(version=VERSION, stamp=self.stamp, repo=str(self.root), folder=self.past.here, mock=self.mock,
+                 paid_by=self.login.who[0] if self.login else NOBODY,
                  began=self.began, base=self.s.base, tip=self.tip, left=self.left, goal=self.goal, mode=self.mode,
                  unit=budget.unit, budget=budget.total, spent=round(budget.spent, 4),
                  counting=budget.counting(self.models), stop=stop, notes=self.notes, exit=code, branch=self.branch,
@@ -3576,6 +3589,7 @@ class Run:
 
 
 UNFINISHED = "still running"  # why a run is over, in the record that a killed one leaves
+NOBODY = "nobody, this is a mock run"  # who has paid for it
 AFTER_RUN = 300  # so many seconds the command may take that starts when a run is over
 
 
@@ -3689,12 +3703,12 @@ def render_report(r: dict, budget: Budget) -> str:
     used = r["spent"] / r["budget"] if r["budget"] else 0
     lines = [f"# laststand report {r['stamp']}", "", f"**{counts(r['jobs'])}.**{legend(r)}", "",
              f"- repository: {as_code(r['repo'])}", f"- goal: {as_code(r['goal']) or '(repo health)'}",
-             f"- mode: {r['mode']}",
+             f"- mode: {r['mode']}", f"- paid by: {as_code(r['paid_by'])}",
              f"- spent: {budget.fmt(r['spent'])} of {budget.fmt(r['budget'])} ({used:.0%})",
              "- still running, or killed" if r["stop"] == UNFINISHED else f"- ended: {as_code(r['stop'])}",
              *(f"- note: {as_code(note)}" for note in r["notes"])]
     if r["counting"]:
-        lines.insert(8, f"- {r['counting']}")
+        lines.insert(9, f"- {r['counting']}")
     if r["branch"]:
         lines.append(f"- changes: branch `{r['branch']}` (see them: `git diff HEAD...{r['branch']}`)")
     if review := final_review(r):
@@ -4862,6 +4876,7 @@ class Plan:
         """`logins` are those that have been asked before, for another repository."""
         self.args, self.root, self.began, self.notes = args, root, time.time(), []
         self.login: Login | None = None  # who pays, once somebody has to know
+        self.payer = ""  # the same in words
         self.logins, self.calib = {} if logins is None else logins, Calibration()
         self.takes, self.at_most = args.max_commits, f"a run makes at most {many(args.max_commits, 'commit')}"
         self.alone = True  # or it is one of several
@@ -4947,7 +4962,7 @@ class Plan:
     def who_pays(self) -> tuple[str, str]:
         """Who that is, and why no job can start."""
         if self.mock:
-            return "nobody, this is a mock run", ""
+            return NOBODY, ""
         try:
             login = login_for(self.root, self.args.logins)
         except RuntimeError as e:
@@ -4961,20 +4976,21 @@ class Plan:
         try:
             extra_args()
         except ValueError as e:
-            raise NoStart(e) from None
+            raise RuntimeError(e) from None
         self.mock, self.models = args.executor == "mock", args.models
         self.payer, self.problem = self.who_pays()
+        self.unpaid = self.problem  # that also stands in the way of --smart. A deadline that is missing does not
         self.endless = not (args.thrifty or args.deadline or self.mock)
-        self.windows, self.paid = [], False
+        self.windows = []
         if args.cmd == "plan":
             if self.endless and not self.problem:
                 self.problem = f"mode {args.mode} spends all it can. To run this, add --deadline: until when"
                 self.notes.append(self.problem)
             return
         if self.problem:
-            raise NoStart(self.problem)
+            raise RuntimeError(self.problem)
         if not (args.yes or somebody_is_here()):  # before --smart spends anything
-            raise NoStart("nobody is here to agree to what this costs. To run it without a question, add --yes")
+            raise RuntimeError("nobody is here to agree to what this costs. To run it without a question, add --yes")
         if args.yes and self.told and not self.mock:  # nobody reads the question that says all this
             problem, way, none = self.told, "Name the command with --test", "add --no-test"
             if self.s.test:  # it will run what the jobs have written. Only somebody who knows that can agree to it
@@ -4988,24 +5004,27 @@ class Plan:
                                "checks what the jobs change")
         if self.mock:
             return
-        self.windows, self.paid = self.login.windows
-        reached, problem = [w for w in self.windows if w.used >= 100], ""
+        self.windows = self.login.windows[0]
+        reached = [w for w in self.windows if w.used >= 100]
         self.models = [m for m in args.models if not any(w.only_for(m) for w in reached)]
         if any(w.kind in SHARED for w in reached):
-            problem = "the limit is reached, and laststand does not go beyond it"
-        elif not self.models:
-            problem = f"the limit of {', '.join(args.models)} is reached. Name other models with --models"
-        elif self.endless:
-            problem = (f"mode {args.mode} spends all it can, so it has to know until when. Add --deadline "
-                       f"{time_to_burn(self.windows) or '15m'}, for example")
-            if args.mode != "conserve":  # its settings can be changed
-                problem += ". Or spend little, on what is worth most: --mode conserve"
-        if problem:
-            say("\n".join([f"paid by: {self.payer}", *how_full(self.windows, self.paid, self.payer)]))
-            raise NoStart(problem)
+            raise NoStart(f"the limit of {self.payer} is reached, and laststand does not go beyond it")
+        if not self.models:
+            raise NoStart(f"the limit of {', '.join(args.models)} in {self.payer} is reached. Name other models with "
+                          "--models")
         if self.models != args.models:
             self.notes.append(f"without {', '.join(m for m in args.models if m not in self.models)}: that limit is "
                               "reached")
+
+    def until_when(self, logins: list) -> None:
+        """A RuntimeError if a run would spend all it can, and nobody has said for how long. These logins would pay."""
+        if self.endless and self.args.cmd == "run":
+            mode, first = self.args.mode, time_to_burn(*(login.windows[0] for login in logins)) or "15m"
+            for login in logins:
+                say(login.about())
+            raise RuntimeError(f"mode {mode} spends all it can, so it has to know until when. Add --deadline {first}, "
+                               "for example"  # and the settings of conserve can be changed
+                               + ". Or spend little, on what is worth most: --mode conserve" * (mode != "conserve"))
 
     def fill(self) -> None:
         """Find the jobs, and choose."""
@@ -5039,7 +5058,9 @@ class Plan:
                    "nothing to do here: no source files found")
             self.nothing = f"{why}. Add jobs with --task"
             return
-        if args.smart:
+        if args.smart and self.unpaid:
+            self.notes.append(f"oracle skipped: {self.unpaid}; using heuristic values")
+        elif args.smart:
             runner, live = functools.partial(run_claude, login=self.login), Live()
             if self.mock:
                 def runner(*_a, **_k):
@@ -5116,6 +5137,7 @@ class Plan:
         if not self.tasks:
             return
         self.show_terms(self.args.budget, self.args.goal)
+        self.show_payer()
         self.show_files()
         self.show_counting()
         say()
@@ -5129,14 +5151,16 @@ class Plan:
                 f"{span(self.seconds)}{f' with up to {jobs} at a time' if jobs > 1 else ', one at a time'}")
 
     def show_terms(self, budget: Budget, goal: str) -> None:
-        """What a run may cost, what it is for, and who pays."""
+        """What a run may cost, and what it is for."""
         args = self.args
         say(f"budget: {budget.fmt(budget.total)}{f', {args.reserve:.0%} of it in reserve' if args.reserve else ''}, "
             f"mode {args.mode}{f', done in {span(args.deadline)} at most' if args.deadline else ''}")
         if goal:
             say(f"goal: {one_line(goal)}")
-        full = how_full(self.windows, self.paid, self.payer) if args.cmd == "run" and not self.mock else []
-        say("\n".join([f"paid by: {self.payer or 'nobody yet: ' + self.problem}", *full]))
+
+    def show_payer(self) -> None:
+        say(self.login.about() if self.login and self.args.cmd == "run" else
+            f"paid by: {self.payer or 'nobody yet: ' + self.problem}")
 
     def show_counting(self) -> None:
         """How to read the numbers."""
@@ -5241,7 +5265,7 @@ class Several:
     limit of commits and the time are for all of them together. They get their turns one after the other, the smallest
     first, and each may have what is left, divided by how many are still to come. So what one does not need goes on to
     those after it, and the big ones, which have the most to do, get most of that. What is wrong with one repository
-    only leaves out that one."""
+    only leaves out that one. And a login that cannot pay only leaves out those that it is for."""
 
     def __init__(self, typed: dict, roots: list, ask, locks: contextlib.ExitStack):
         """`locks` keeps other runs out of these repositories until all is over."""
@@ -5250,7 +5274,7 @@ class Several:
         self.nothing = ""  # why there is nothing to run anywhere
         self.notes: list = []  # what is about all of them
         self.record: dict = {}  # once all is over
-        self.ended = ""  # why nothing else can be paid for
+        self.ended: dict = {}  # login -> why it cannot pay for anything else
         began, logins, places = time.time(), {}, {}
         for root in roots:
             name = as_typed(root)
@@ -5286,29 +5310,52 @@ class Several:
     def each(self, step) -> None:
         """Do this with each plan, with the tables of its repository."""
         for plan in list(self.plans):
+            if plan.login in self.ended:
+                continue
             put_back(plan.tables)
             why = ""
             try:
                 step(plan)
-            except NoStart:
-                raise
+            except NoStart as e:
+                self.ended[plan.login] = str(e)
             except (RuntimeError, OSError) as e:
                 why = str(e)
             if why := why or plan.nothing:
-                self.plans.remove(plan)
-                self.without[plan.root] = why
+                self.leave_out(plan, why)
+        for plan in list(self.plans):  # also those that were through before that login has come to its limit
+            if plan.login in self.ended:
+                self.leave_out(plan, self.ended[plan.login])
+
+    def leave_out(self, plan: Plan, why: str) -> None:
+        self.plans.remove(plan)
+        self.without[plan.root] = why
+
+    @property
+    def payers(self) -> list:
+        return list(dict.fromkeys(plan.payer for plan in self.plans if plan.payer))
 
     def name(self, plan: Plan) -> str:
-        return f"repository {self.plans.index(plan) + 1} of {len(self.plans)}: {as_typed(plan.root)}"
+        """Which one it is. If not all of them have the same login, that belongs to it."""
+        return (f"repository {self.plans.index(plan) + 1} of {len(self.plans)}: {as_typed(plan.root)}"
+                + f", paid by {plan.payer}" * (len(self.payers) > 1 and bool(plan.payer)))
 
     def do(self) -> tuple[int, dict]:
         """Returns the exit code, and what there is to know about it, for a program."""
         if self.args.cmd == "scan":
             return 0, self.show_scans()
         self.each(Plan.check)
+        if not self.plans:
+            for login in self.ended:
+                say(login.about())
         self.some_are_left()
+        self.plans[0].until_when(list(dict.fromkeys(plan.login for plan in self.plans)))
+        usable = tuple(m for m in self.args.models if any(m in plan.models for plan in self.plans))
+        for plan in self.plans:  # a token has to count the same in all of them, also if a login has no Opus left
+            plan.args.budget.others = usable
         self.plans.sort(key=lambda plan: plan.s.tokens)
         self.each(self.fill)
+        if self.ended:
+            self.some_are_left()
         self.show()
         if self.args.cmd == "plan":
             return 0 if self.plans else 1, self.document()
@@ -5379,6 +5426,8 @@ class Several:
             f"after the other, in about {span(sum(plan.seconds for plan in plans))}")
         goals = {plan.args.goal for plan in plans}  # a repository can ask for one of its own
         first.show_terms(self.budget, first.args.goal if len(goals) == 1 else "")
+        for plan in {(plan.login, plan.problem): plan for plan in plans}.values():
+            plan.show_payer()
         first.show_counting()
         self.notes += [note for note in first.notes if all(note in plan.notes for plan in plans)]
         for plan in plans:
@@ -5404,7 +5453,8 @@ class Several:
             repositories=documents, mode=args.mode, unit=budget.unit, budget=budget.total, reserve=args.reserve,
             may_spend=round(self.capacity, 4), planned=round(self.used, 4), deadline=args.deadline,
             seconds=sum(document["seconds"] for document in documents), notes=self.notes,
-            paid_by=self.plans[0].payer if self.plans else "", problem=self.nothing or self.plans[0].problem)
+            paid_by=" and ".join(self.payers),
+            problem=self.nothing or "; ".join(dict.fromkeys(plan.problem for plan in self.plans if plan.problem)))
 
     def agreed(self) -> bool:
         first, tested, edits = self.plans[0], 0, []
@@ -5417,7 +5467,7 @@ class Several:
         about = (f", and run {whose} on what the jobs write" if tested else
                  ", without running any tests" if any(plan.told for plan in edits) else "")
         return confirm(f"\nSpend up to {self.budget.fmt(self.capacity)} now, in {many(len(self.plans), 'repository')}, "
-                       f"paid by {first.payer}{about}? [y/N] ")
+                       f"paid by {' and '.join(self.payers)}{about}? [y/N] ")
 
     def run(self) -> dict:
         """First the tests of all repositories, which cost nothing: if those of one cannot judge the jobs, its part is
@@ -5440,8 +5490,8 @@ class Several:
                         say(f"note: without {as_typed(plan.root)}: {run.stop}")
                 else:
                     run.wait_for_turn()
-            turns = list(runs)
-            while not (stop := self.no_more(deadline)) and turns:
+            while not (stop := self.no_more(deadline)) and (
+                    turns := [plan for plan in runs if plan.login not in self.ended]):
                 plan = turns.pop(0)
                 put_back(plan.tables)
                 self.share(plan, turns, self.capacity, self.args.commits_in_all - made)
@@ -5453,7 +5503,9 @@ class Several:
                 run.attempt(run.work)
                 plan.over(runs.pop(plan).end())
                 self.budget.spent += budget.spent - before
-                self.ended, made = run.over, made + len(run.made)
+                made += len(run.made)
+                if run.over:
+                    self.ended[plan.login] = run.over
                 run.confess()
         except BaseException as e:
             stop = f"crashed: {type(e).__name__}: {e}"
@@ -5465,15 +5517,18 @@ class Several:
         return self.record
 
     def no_more(self, deadline: float | None) -> str:
-        """Why no other repository gets its turn, or ""."""
+        """Why no other repository gets its turn, whoever would pay, or ""."""
         late = deadline is not None and time.time() >= deadline
-        return ("interrupted" if HURRY else self.ended or "the deadline has come" * late
-                or "the budget is used up" * (self.capacity <= 0))
+        return ("interrupted" if HURRY else "the deadline has come" if late else
+                "the budget is used up" * (self.capacity <= 0))
 
     def over(self, stop: str) -> None:
         """Say what all runs have brought together, and put their records into one document."""
         runs = [plan.record for plan in self.plans if plan.record]
-        self.without |= {plan.root: f"its turn has not come: {stop}" for plan in self.plans if not plan.record}
+        self.without |= {plan.root: f"its turn has not come: {self.ended.get(plan.login) or stop}"
+                         for plan in self.plans if not plan.record}
+        stop = stop or "; ".join(dict.fromkeys(  # not that of a login that had none of these from the start
+            self.ended[plan.login] for plan in self.plans if plan.login in self.ended))
         say()
         for plan in self.plans if any(r["jobs"] for r in runs) else ():
             say(f"{self.name(plan)}: {in_short(plan.record) if plan.record else self.without[plan.root]}")
@@ -5486,8 +5541,8 @@ class Several:
         say(f"spent: {budget.fmt(budget.spent)} of {budget.fmt(budget.total)} ({budget.spent / budget.total:.0%})"
             + BELL * sys.stdout.isatty())
         self.record = self.with_those_left_out(
-            repositories=runs, unit=budget.unit, budget=budget.total, spent=round(budget.spent, 4),
-            stop=stop or "all have had their turn", exit=code)
+            repositories=runs, paid_by=" and ".join(self.payers), unit=budget.unit, budget=budget.total,
+            spent=round(budget.spent, 4), stop=stop or "all have had their turn", exit=code)
 
     def afterwards(self) -> None:
         """Start what the user wants, once for all of them."""
@@ -5519,7 +5574,12 @@ def command(plan: Plan) -> tuple[int, dict]:
     cmd = plan.args.cmd
     if cmd == "scan":
         return 0, plan.show_scan()
-    plan.check()
+    try:
+        plan.check()
+    except NoStart:
+        say(plan.login.about())
+        raise
+    plan.until_when([plan.login])
     plan.fill()
     plan.show()
     if cmd == "plan":

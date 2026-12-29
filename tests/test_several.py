@@ -475,7 +475,8 @@ def test_what_keeps_all_of_them_from_starting_is_said_once(tmp_path, capsys, mon
     full = [laststand.Window("session", "Current session", 100.0, time.time() + 3600)]
     monkeypatch.setattr(laststand, "usage", lambda *_: (full, False))
     code, out, err = call(capsys, "run", *roots, "-b", "2M", "--yes")
-    assert (code, err) == (2, "error: the limit is reached, and laststand does not go beyond it\n")
+    assert (code, err) == (2, "error: the limit of your Claude max plan is reached, and laststand does not go beyond "
+                              "it\n")
     assert out.count("Current session: 100% used") == 1 and out.count("paid by: ") == 1
     monkeypatch.setattr(laststand, "preflight", lambda _: ("", "claude is not logged in: run `claude` once to log in"))
     code, out, err = call(capsys, "run", *roots, "-b", "2M", "--yes")

@@ -275,7 +275,7 @@ def test_a_window_without_a_reset(used, capsys, repo, sessions, when):
     still counts."""
     used(window(resets_at=when), window("weekly_all", 100, resets_at=when))
     assert "\n  Current session: 10% used\n  Current week (all models): 100% used\n\n" in said(capsys)[1]
-    assert "the limit is reached" in refused(capsys, repo, sessions, "--deadline", "2h")
+    assert "the limit of your Claude max plan is reached" in refused(capsys, repo, sessions, "--deadline", "2h")
 
 
 def test_a_program_gets_the_windows_as_well(used, capsys):
@@ -422,7 +422,7 @@ def test_no_run_begins_once_a_limit_of_all_models_is_reached(used, capsys, repo,
     for rows in ([window(percent=100), window("weekly_all")], [window(), window("weekly_all", 100.0, 50)]):
         used(*rows)
         assert refused(capsys, repo, sessions, *options) == (
-            "error: the limit is reached, and laststand does not go beyond it\n")
+            "error: the limit of your Claude max plan is reached, and laststand does not go beyond it\n")
 
 
 def test_a_model_whose_own_limit_is_reached_is_left_out(used, capsys, repo, sessions):
@@ -458,7 +458,7 @@ def test_an_account_that_is_billed_per_token_has_no_windows(capsys, repo, sessio
 def test_a_run_needs_a_model_that_is_left(used, capsys, repo, sessions):
     used(window(), about("Opus", 100))
     assert refused(capsys, repo, sessions, "--models", "opus", "--deadline", "2h") == (
-        "error: the limit of opus is reached. Name other models with --models\n")
+        "error: the limit of opus in your Claude max plan is reached. Name other models with --models\n")
 
 
 def test_a_limit_of_something_else_stops_nothing(used, capsys, repo, sessions):

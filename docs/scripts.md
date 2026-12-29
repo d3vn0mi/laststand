@@ -92,6 +92,7 @@ This is the record that each run leaves in `~/.laststand`, and where its report 
 | `exit` | The exit code |
 | `stop` | Why it is over |
 | `spent` | What it has really cost, in the unit of the budget |
+| `paid_by` | Who has paid for it |
 | `counting` | How tokens of different models count, if there are several |
 | `branch` | Where the commits are. Empty if there are none |
 | `report` | The file to read |
@@ -140,8 +141,8 @@ If you name several, there is one document about all of them, even if only one i
 | `left_out` | Those without one: `repo`, and `why` |
 
 `plan` adds `mode`, `unit`, `budget`, `reserve`, `may_spend`, `planned`, `deadline`, `seconds`, `paid_by`, `problem`
-and `notes`. `run` adds `unit`, `budget`, `spent`, `stop` and `exit`. There, they are about all of them together. In
-the document of a single one, `budget` is its part.
+and `notes`. `run` adds `paid_by`, `unit`, `budget`, `spent`, `stop` and `exit`. There, they are about all of them
+together. In the document of a single one, `budget` is its part.
 
 ### `status`
 

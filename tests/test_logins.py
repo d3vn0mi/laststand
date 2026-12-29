@@ -2,14 +2,21 @@
 never go through another one."""
 import json
 import os
+import random
+import re
 import sys
+from types import SimpleNamespace
 
 import laststand
 import pytest
+import test_several
+from laststand import Result
 
-from conftest import NORMAL, REAL_CLAUDE_CLI, REAL_RUN_CLAUDE, answer_auth, sh, write
-from test_several import a_repo, call
+from conftest import NORMAL, REAL_CLAUDE_CLI, REAL_RUN_CLAUDE, answer_auth, records, sh, write
+from test_several import a_repo, call, planned, ran, sized
 from test_settings import ours, theirs
+
+turns = test_several.turns
 
 
 def table(name, *repos, folder=None):
@@ -236,9 +243,11 @@ prompt = "" if args[0] != "-p" or args[1] == "/usage" else sys.stdin.read()
 what = args[0] if args[0] != "-p" else args[1] if not prompt else "scoring" if "planning oracle" in prompt else "job"
 with open(os.environ["STARTED"], "a", encoding="utf-8") as fh:
     fh.write(json.dumps([what, folder, os.getcwd()]) + "\\n")
-who = {"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "team" if folder else "max"}
+who = {"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "team" if folder else "max",
+       "configDirectory": folder or "/home/somebody/.claude"}
 who.update(json.loads(os.environ.get("WHO", "{}")))
-answers = {"--version": "2.1.358 (Claude Code)", "auth": json.dumps(who), "/usage": "{}"}
+version = os.environ.get("VERSION", "2.1.358") + " (Claude Code)"
+answers = {"--version": version, "auth": json.dumps(who), "/usage": "{}"}
 print(answers.get(what) or json.dumps({
     "type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.01, "usage": {},
     "modelUsage": {"claude-opus-5-6": {"inputTokens": 100, "outputTokens": 100}},
@@ -310,6 +319,8 @@ def test_nobody_is_asked_about_a_folder_that_is_not_there(tmp_path, capsys, star
     ({"authMethod": "oauth_token"}, "the token in your environment would pay"),
     ({"authMethod": None}, "the token in your environment would pay"),
     ({"configDirectory": "/somewhere/else"}, "`claude` uses /somewhere/else here, and not the folder of [login.work]"),
+    ({"configDirectory": None}, "`claude` does not say which folder it uses, and it has to be that of [login.work]"),
+    ({"configDirectory": ["x"]}, "`claude` does not say which folder it uses, and it has to be that of [login.work]"),
 ])
 def test_a_login_with_a_name_has_to_be_that_of_a_plan(tmp_path, capsys, monkeypatch, started, who, said):
     """Or the money of somebody else would pay for code that this login is named for."""
@@ -320,6 +331,38 @@ def test_a_login_with_a_name_has_to_be_that_of_a_plan(tmp_path, capsys, monkeypa
     code, out, err = call(capsys, "run", shop, "-b", "2M", "--yes")
     assert (code, out) == (2, "") and err.startswith(f"error: {said}") and err.count("\n") == 1
     assert not {"job", "scoring"} & {what for what, _ in started()}
+
+
+def test_no_model_is_asked_to_score_jobs_if_that_login_cannot_pay(tmp_path, capsys, monkeypatch, started):
+    """A plan is free, and shown all the same. But --smart is a session as well."""
+    shop, folder = a_repo(tmp_path, "shop"), tmp_path / "claude-work"
+    folder.mkdir()
+    ours(table("work", shop, folder=folder))
+    monkeypatch.setenv("WHO", json.dumps({"authMethod": "api_key", "apiKeySource": "ANTHROPIC_API_KEY"}))
+    code, out, _ = call(capsys, "plan", shop, "-b", "2M", "--smart")
+    assert code == 0 and "scoring" not in {what for what, _ in started()}
+    assert "\nnote: oracle skipped: the key from ANTHROPIC_API_KEY would pay, and not a plan. " in out
+    ours(table("work", shop / "src", folder=folder))  # and here nobody knows which login it would be
+    code, out, _ = call(capsys, "plan", shop, "-b", "2M", "--smart")
+    assert code == 0 and started() == [] and "\nnote: oracle skipped: [login.work] names " in out
+    ours("")  # without a deadline a run could not start. That does not matter to the scores
+    monkeypatch.setenv("WHO", "{}")
+    monkeypatch.delitem(laststand.BUILT_IN["mode"]["burn"], "deadline")
+    out = call(capsys, "plan", shop, "-b", "2M", "--smart")[1]
+    assert "scoring" in {what for what, _ in started()} and "To run this, add --deadline" in out
+
+
+@pytest.mark.parametrize("version, enough", [("2.1.248", False), ("2.1.285", False), ("2.1.286", True)])
+def test_a_login_with_a_name_needs_a_claude_that_tells_a_plan_from_an_api_account(
+        tmp_path, capsys, monkeypatch, started, version, enough):
+    shop, folder = a_repo(tmp_path, "shop"), tmp_path / "claude-work"
+    folder.mkdir()
+    monkeypatch.setenv("VERSION", version)
+    assert call(capsys, "run", shop, "-b", "2M", "--yes", "--only", "bughunt")[0] == 0  # the normal one does not
+    ours(table("work", shop, folder=folder))
+    code, _, err = call(capsys, "run", shop, "-b", "2M", "--yes", "--only", "bughunt", "--again")
+    assert (code, err) == (0, "") if enough else (code, err) == (
+        2, f"error: Claude Code 2.1.286 or later is needed for [login.work], this is {version}: run `claude update`\n")
 
 
 def test_the_folder_that_claude_has_used_can_be_spelt_in_another_way(tmp_path, capsys, monkeypatch, started):
@@ -339,3 +382,234 @@ def test_a_login_that_nobody_can_ask_about_pays_for_nothing(tmp_path, capsys, mo
     code, out, err = call(capsys, "run", shop, "-b", "2M", "--yes")
     assert (code, out) == (2, "") and err == (
         "error: `claude auth status` gave no usable answer about [login.work], so nobody knows who would pay\n")
+
+
+# ----------------------------------------------------------------- several repositories
+
+MAX, TEAM = "your Claude max plan", "your Claude team plan (work)"
+OUT = "nobody is logged in for [login.work]"
+
+
+def window(used, minutes=60, model=""):
+    """A limit: of a session, or of the week of one model."""
+    return laststand.Window("weekly_scoped" if model else "session", f"Current week ({model})" if model else
+                            "Current session", used, laststand.time.time() + 60 * minutes, model)
+
+
+@pytest.fixture
+def states(monkeypatch):
+    """What `claude` says about each login, by its name: who that is, or its windows. A run asks for them."""
+    found = {}
+    monkeypatch.setattr(laststand, "preflight", lambda login: found.get(
+        f"who {login.name}", ({"": MAX, "work": TEAM}.get(login.name, f"your Claude pro plan ({login.name})"), "")))
+    monkeypatch.setattr(laststand, "usage", lambda payer, login: (found.get(login.name, []), False))
+    return found
+
+
+@pytest.fixture
+def paid(monkeypatch):
+    """Which login has paid for which repository: a (folder, login) pair for each session. `paid.work` can do a job,
+    and None means that it went well."""
+    seen = SimpleNamespace(sessions=[], work=lambda folder, live: None)
+
+    def session(prompt, cwd, *_, live, login, **__):
+        folder = laststand.state_dir(cwd)
+        seen.sessions.append((folder, login.name))
+        return seen.work(folder.name.rsplit("-", 1)[0], live) or Result(True, 1000, 0.01, "Nothing found.")
+    monkeypatch.setattr(laststand, "run_claude", session)
+    return seen
+
+
+@pytest.fixture
+def four(tmp_path, states):
+    """Four repositories, the smallest first: `work` pays for the second and the last one."""
+    roots = [sized(tmp_path, name, count) for count, name in enumerate(("one", "two", "three", "four"), 1)]
+    ours(table("work", roots[1], roots[3]))
+    return roots
+
+
+def test_a_plan_says_which_login_pays_for_what(four, capsys):
+    code, out, err = call(capsys, "plan", *four, "-b", "2M")
+    top, *parts = re.split(r"\nrepository \d of 4: ", out)
+    assert (code, err) == (0, "") and f"\npaid by: {MAX}\npaid by: {TEAM}\n" in top
+    assert [part.splitlines()[0] for part in parts] == [
+        f"{root}, paid by {payer}" for root, payer in zip(four, (MAX, TEAM, MAX, TEAM), strict=True)]
+    assert out.count("paid by: ") == 2 and "a Claude plan is not billed per token" in top
+    _, plan, _ = planned(capsys, *four, "-b", "2M")
+    assert [one["paid_by"] for one in plan["repositories"]] == [MAX, TEAM, MAX, TEAM]
+    assert plan["paid_by"] == f"{MAX} and {TEAM}" and plan["problem"] == ""
+    for roots, payer in ((four[0], four[2]), MAX), ((four[1], four[3]), TEAM):  # with one login all is as it was
+        out = call(capsys, "plan", *roots, "-b", "2M")[1]
+        assert out.count("paid by") == 1 and f"\npaid by: {payer}\n" in out
+        assert planned(capsys, *roots, "-b", "2M")[1]["paid_by"] == payer
+
+
+def test_the_question_names_all_that_pay(four, capsys, monkeypatch, states):
+    questions = []
+    monkeypatch.setattr(laststand, "somebody_is_here", lambda: True)
+    monkeypatch.setattr(laststand, "confirm", lambda question: questions.append(question))
+    states.update({"": [window(20)], "work": [window(30)]})
+    code, out, _ = call(capsys, "run", *four, "-b", "2M")
+    assert code == 1 and questions == [
+        f"\nSpend up to 1.9M tokens now, in 4 repositories, paid by {MAX} and {TEAM}? [y/N] "]
+    first, second = out.split("\ntokens count ")[0].split("\npaid by: ")[1:]
+    assert first.startswith(f"{MAX}\n  Current session: 20% used, ")
+    assert second.startswith(f"{TEAM}\n  Current session: 30% used, ")
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_no_session_ever_starts_with_another_login(tmp_path, capsys, states, paid, seed):
+    """Whatever the folders, the budget, and what the jobs cost."""
+    roll = random.Random(seed)
+    roots = [sized(tmp_path / roll.choice("ab"), f"repo{n}", roll.randint(1, 6)) for n in range(5)]
+    tables, whose = {"x": [], "y": [], "z": []}, {}
+    for root in roots:
+        if name := roll.choice(["", "x", "y", "z"]):
+            tables[name].append(root)
+        whose[laststand.state_dir(root)] = name
+    ours("".join(table(name, *repos) for name, repos in tables.items()))
+    paid.work = lambda name, live: roll.random() < 0.1 and Result(
+        False, 1000, 0.01, error="API Error: 529 Overloaded", outage=True) or None
+    code, r, _ = ran(capsys, *roll.sample(roots, 5), "-b", roll.choice(["200k", "3M"]), "-j", str(roll.randint(1, 4)),
+                     *(["--smart"] if roll.random() < 0.5 else []))
+    assert paid.sessions and all(login == whose[folder] for folder, login in paid.sessions) and code in (0, 1)
+    for one in r["repositories"]:
+        name = whose[laststand.state_dir(laststand.Path(one["repo"]))]
+        assert one["paid_by"] == (f"your Claude pro plan ({name})" if name else MAX)
+
+
+@pytest.mark.parametrize("state, why", [
+    ({"work": [window(100)]}, f"the limit of {TEAM} is reached, and laststand does not go beyond it"),
+    ({"work": [window(100, model="Opus")]}, f"the limit of opus in {TEAM} is reached. Name other models with --models"),
+    ({"who work": ("", OUT)}, OUT)])
+def test_a_login_that_cannot_pay_leaves_out_what_it_is_for(four, capsys, states, paid, state, why):
+    """No other login pays instead. What it could have had is for the others."""
+    states.update(state)
+    code, r, _ = ran(capsys, *four, "-b", "2M", "--models", "opus")
+    assert code == 0 and {login for _, login in paid.sessions} == {""}
+    assert [one["repo"] for one in r["repositories"]] == [str(four[0]), str(four[2])]
+    assert r["left_out"] == [{"repo": str(root), "why": why} for root in (four[1], four[3])]
+    assert r["stop"] == "all have had their turn" and r["paid_by"] == MAX
+    out = call(capsys, "run", *four, "-b", "2M", "--yes", "--models", "opus", "--again")[1]
+    assert f"\npaid by: {MAX}\n" in out and f"paid by: {TEAM}" not in out
+    assert f"\nnote: without {four[1]}: {why}\nnote: without {four[3]}: {why}\n" in out
+    assert f"\nrepository 1 of 2: {four[0]}, with up to 950.0k tokens, " in out  # half of it, and not a quarter
+
+
+def test_if_no_login_can_pay_each_says_how_full_it_is(four, capsys, states, paid):
+    states.update({"": [window(100, 90)], "work": [window(100, 30)]})
+    code, out, err = call(capsys, "run", *four, "-b", "2M", "--yes")
+    assert code == 2 and paid.sessions == [] and err.startswith("error: none of these repositories can be used\n")
+    assert [line.split(", resets")[0] for line in out.splitlines()] == [
+        f"paid by: {MAX}", "  Current session: 100% used", f"paid by: {TEAM}", "  Current session: 100% used"]
+    for root, payer in zip(four, (MAX, TEAM, MAX, TEAM), strict=True):
+        assert f"\nwithout {root}: the limit of {payer} is reached, " in err
+    states["who work"] = "", OUT
+    code, out, err = call(capsys, "run", four[1], four[3], "-b", "2M", "--yes")
+    assert (code, out, err) == (2, "", f"error: {OUT}\n")
+
+
+@pytest.mark.parametrize("over, result", [
+    (laststand.LIMIT, Result(False, 100, 0.01, error=laststand.LIMIT, outage=True)),
+    (laststand.OVERAGE, Result(True, 100, 0.01, "done")),
+    ("", Result(False, 100, 0.01, error="API Error: 529 Overloaded", outage=True))])
+def test_what_ends_one_login_does_not_end_the_others(four, capsys, paid, turns, over, result):
+    why = over or result.error
+
+    def work(name, live):
+        if name == "two":
+            live.over = over
+            return result
+    paid.work = work
+    code, r, _ = ran(capsys, *four, "-b", "2M", "-j", "1")
+    assert code == r["exit"] == 1 and [turn.name for turn in turns] == ["one", "two", "three"]
+    assert r["left_out"] == [{"repo": str(four[3]), "why": f"its turn has not come: {why}"}] and r["stop"] == why
+    assert turns[2].may == pytest.approx(1_900_000 - sum(one["spent"] for one in r["repositories"][:2]))  # all of it
+    out = call(capsys, "run", *four, "-b", "2M", "--yes", "--again")[1]
+    assert f"\nrepository 4 of 4: {four[3]}, paid by {TEAM}: its turn has not come: {why}\n" in out
+
+
+@pytest.mark.parametrize("last", ["three", "four"])
+def test_the_end_says_that_a_limit_was_reached_even_if_nobody_was_waiting(four, capsys, paid, last):
+    """The last one of a login has cut its own work short. That is no reason to say that all is well."""
+    def work(name, live):
+        if name == last:
+            live.over = laststand.LIMIT
+            return Result(False, 100, 0.01, error=laststand.LIMIT, outage=True)
+    paid.work = work
+    code, r, _ = ran(capsys, *four, "-b", "2M", "-j", "1")
+    assert code == 1 and len(r["repositories"]) == 4 and r["left_out"] == [] and r["stop"] == laststand.LIMIT
+
+
+def test_a_login_can_come_to_its_limit_while_the_jobs_are_scored(four, capsys, paid):
+    """Its other repositories had their scores by then. But no job of theirs could run any more."""
+    def work(name, live):
+        if name == "four":
+            live.over = laststand.LIMIT
+            return Result(False, 100, 0.01, error=laststand.LIMIT, outage=True)
+    paid.work = work
+    code, r, _ = ran(capsys, *four, "-b", "2M", "--smart")
+    assert code == 0 and [one["repo"] for one in r["repositories"]] == [str(four[0]), str(four[2])]
+    assert r["left_out"] == [{"repo": str(root), "why": f"{laststand.LIMIT}. No job was started"}
+                             for root in (four[1], four[3])]
+    assert [login for _, login in paid.sessions[:4]] == ["", "work", "", "work"] and all(
+        login == "" for _, login in paid.sessions[4:])
+    code, out, err = call(capsys, "run", four[1], four[3], "-b", "2M", "--smart", "--yes")
+    assert (code, err) == (2, f"error: {laststand.LIMIT}. No job was started\n") and "\nplan: " not in f"\n{out}"
+
+
+def test_without_a_deadline_the_first_reset_of_all_logins_counts(four, capsys, monkeypatch, states, paid):
+    monkeypatch.delitem(laststand.BUILT_IN["mode"]["burn"], "deadline")
+    states.update({"": [window(10, 90.5)], "work": [window(20, 30.5)]})
+    code, out, err = call(capsys, "run", *four, "-b", "2M", "--yes")
+    assert code == 2 and paid.sessions == [] and err == (
+        "error: mode burn spends all it can, so it has to know until when. Add --deadline 30m, for example. Or spend "
+        "little, on what is worth most: --mode conserve\n")
+    assert [line.split(", resets")[0] for line in out.splitlines()] == [
+        f"paid by: {MAX}", "  Current session: 10% used", f"paid by: {TEAM}", "  Current session: 20% used"]
+
+
+def test_tokens_count_the_same_in_all_of_them(four, capsys, states, paid):
+    """One login has no Opus left, the other one has. A token of Haiku is still the same part of the budget."""
+    states["work"] = [window(100, model="Opus")]
+    options = "-b", "3M", "--models", "haiku,opus"
+    code, r, _ = ran(capsys, *four, *options)
+    used = [{job["model"] for job in one["jobs"]} for one in r["repositories"]]
+    assert code == 0 and "opus" in used[0] | used[2] and used[1] | used[3] == {"haiku"}
+    counting = "tokens count at the price of opus: a haiku token is 0.025"
+    assert {one["counting"] for one in r["repositories"]} == {counting}
+    assert r["repositories"][1]["spent"] == pytest.approx(len(r["repositories"][1]["jobs"]) * 1000 * 0.025)
+    out = call(capsys, "run", *four, *options, "--yes", "--again")[1]
+    assert f"\n{counting}\n" in out and out.count("\nnote: without opus: that limit is reached\n") == 2
+
+
+def test_one_that_nobody_can_say_a_login_for_does_not_hold_up_the_others(four, capsys, paid):
+    ours(table("work", four[1], four[2] / "src"))
+    why = f"[login.work] names {four[2] / 'src'}, and that is only a part of this repository. "
+    code, r, _ = ran(capsys, *four, "-b", "2M")
+    assert code == 0 and [one["why"].startswith(why) for one in r["left_out"]] == [True]
+    assert {folder.name.rsplit("-", 1)[0]: login for folder, login in paid.sessions} == {
+        "one": "", "two": "work", "four": ""}
+    code, plan, _ = planned(capsys, *four, "-b", "2M", "--again")  # to look at a plan is free
+    assert code == 0 and [one["problem"].startswith(why) for one in plan["repositories"]] == [False, False, True, False]
+    assert plan["problem"].startswith(why)
+    out = call(capsys, "plan", *four, "-b", "2M", "--again")[1]
+    assert f"\npaid by: {MAX}\npaid by: {TEAM}\npaid by: nobody yet: {why}" in out
+    paid.sessions.clear()
+    code, out, _ = call(capsys, "run", *four, "-b", "2M", "--yes", "--executor", "mock", "--again")
+    assert code == 0 and paid.sessions == [] and " in 4 repositories" in out and "[login" not in out  # nobody pays
+
+
+def test_a_run_writes_down_who_has_paid(four, capsys, paid):
+    assert call(capsys, "run", four[1], "-b", "2M", "--yes")[0] == 0
+    [r] = records(four[1])
+    assert r["paid_by"] == TEAM and f"\n- paid by: `{TEAM}`\n" in report_of(four[1])
+    assert call(capsys, "run", four[0], "-b", "2M", "--yes", "--executor", "mock")[0] == 0
+    [r] = records(four[0])
+    assert r["paid_by"] == "nobody, this is a mock run"
+    assert "\n- paid by: `nobody, this is a mock run`\n" in report_of(four[0])
+
+
+def report_of(root):
+    [path] = laststand.state_dir(root).glob("report-*.md")
+    return path.read_text(encoding="utf-8")
