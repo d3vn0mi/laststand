@@ -4221,21 +4221,29 @@ def not_taken_over(root, end: str, others: tuple, run: Made | None) -> set:
     """The commits up to this one that are only in branches of laststand. None if the user has taken the work over in
     another way: a commit that was squashed, rebased or cherry-picked has another name, but it leaves the same files.
 
-    So for each file that is not as it was where the run began, there must be a commit in another branch that leaves it
-    just like this. It must have come after the last one of this branch, and it must have been written since the run
-    began. If others had such a file before, that says nothing: the run may have gone back to it for a reason."""
+    So for each file that this branch has changed since the run began, there must be a commit in another branch that
+    leaves it just like this. It must have come after the last change on this branch, and it must have been written
+    since the run began. If others had such a file before, that says nothing: the run may have gone back to it for a
+    reason."""
     listed = set(git(root, "rev-list", end, "--not", *others, "--", check=True).split())
     if not (listed and run and run.base):
         return listed
-    # If git cannot tell any of this, it says nothing. Then they count as not taken over.
     raw = ("--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none")
-    made = set(AS_LEFT.findall(git(root, "diff-tree", "-r", *raw, run.base, end, "--")))
-    dates = git(root, "log", "--no-merges", "--format=%ct", end, "--not", run.base, *others, "--").split()
-    if made and dates:
-        log = git(root, "-c", "diff.relative=false", "log", *raw, "--format=%x01%at",
-                  f"--since=@{max(map(int, dates))} +0000", *others, f"^{run.base}", "--")
-        if made <= {file for written, files in re.findall(r"\x01(\d+)\0([^\x01]*)", log)
-                    if int(written) >= run.began for file in AS_LEFT.findall(files)}:
+
+    def changes(date: str, *commits: str) -> list:
+        """The dates of these commits, and what git says about their files. Nothing if git cannot tell. Of a merge, it
+        only names what is not as in one of its parents: the rest is from there."""
+        log = git(root, "-c", "diff.relative=false", "log", "--root", "-c", *raw, f"--format=/{date}", *commits, "--")
+        parts = re.split(r"(?:^|\0)/(\d+)(?=\0)", log)  # no name of a file begins with a slash
+        return [(int(when), files) for when, files in zip(parts[1::2], parts[2::2], strict=True) if ":" in files]
+
+    own = changes("%ct", end, "--not", run.base, *others)
+    names = {name for _, files in own for name in re.findall(r":[^\0]+\0([^\0]+)", files)}
+    differ = AS_LEFT.findall(git(root, "diff-tree", "-r", *raw, run.base, end, "--"))
+    if left := {file for file in differ if file[2] in names}:
+        since = f"--since=@{max(when for when, _ in own)} +0000"
+        if left <= {file for when, files in changes("%at", since, *others, f"^{run.base}") if when >= run.began
+                    for file in AS_LEFT.findall(files)}:
             return set()
     return listed
 

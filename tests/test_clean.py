@@ -365,6 +365,81 @@ def test_the_last_word_counts(shop, calib, monkeypatch, capsys, at, last):
     assert (code, left(shop)) == (0, before if last == "on the branch" else ([], [])), out
 
 
+@pytest.mark.parametrize("how", ["merge", "rebase"])
+def test_what_came_in_from_others_does_not_keep_a_branch(shop, calib, monkeypatch, capsys, at, how):
+    """The run began before the user had fetched what a colleague made yesterday."""
+    at(-24)
+    sh(shop, "switch", "-q", "-c", "theirs")
+    write(shop, "more.py", "x = 1\n")
+    commit(shop, "a colleague")
+    at(0)
+    sh(shop, "switch", "-q", "main")
+    r = do(shop, calib, monkeypatch, "bughunt")
+    sh(shop, "merge", "-q", "--ff-only", "theirs")
+    sh(shop, "switch", "-q", r["branch"])
+    sh(shop, *(["merge", "-q", "--no-edit", "main"] if how == "merge" else ["rebase", "-q", "main"]))
+    sh(shop, "switch", "-q", "main")
+    sh(shop, "merge", "-q", "--squash", r["branch"])
+    commit(shop, "all of it")
+    code, out, _ = clean(capsys, shop, "-y")
+    assert (code, left(shop)) == (0, ([], [])), out
+
+
+def taken_but_for(root, branch, *names):
+    """The user has all files of a branch, but for these."""
+    sh(root, "switch", "-q", "main")
+    sh(root, "checkout", branch, "--", ".")
+    sh(root, "rm", "-q", "-f", "--", *names)
+    commit(root, "nearly all of it")
+
+
+def test_what_a_merge_has_changed_itself_is_work_as_well(shop, calib, monkeypatch, capsys):
+    """The user has put something right while they brought the branch up to date."""
+    r = better_readme(shop, calib, monkeypatch)
+    write(shop, "notes.md", "meanwhile\n")
+    commit(shop, "meanwhile")
+    sh(shop, "switch", "-q", r["branch"])
+    sh(shop, "merge", "-q", "--no-commit", "main")
+    write(shop, "right.py", "x = 1\n")
+    commit(shop, "up to date")
+    taken_but_for(shop, r["branch"], "right.py")
+    before = left(shop)
+    code, out, _ = clean(capsys, shop, "-y")
+    assert (code, left(shop)) == (0, before), out
+
+
+def test_another_history_counts_whatever_the_settings_say(shop, calib, monkeypatch, capsys):
+    """Nobody can see its first files in a log if they say so."""
+    sh(shop, "config", "log.showRoot", "false")
+    r = better_readme(shop, calib, monkeypatch)
+    sh(shop, "switch", "-q", "--orphan", "another")
+    write(shop, "another.py", "x = 1\n")
+    commit(shop, "another history")
+    sh(shop, "switch", "-q", r["branch"])
+    sh(shop, "merge", "-q", "--no-edit", "--allow-unrelated-histories", "another")
+    sh(shop, "branch", "-D", "another")
+    taken_but_for(shop, r["branch"], "another.py")
+    before = left(shop)
+    code, out, _ = clean(capsys, shop, "-y")
+    assert (code, left(shop)) == (0, before), out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows forbids control characters in file names")
+@pytest.mark.parametrize("name", ["a\1b.py", "a\n:100644 100644 1 1 M", "a\n/1", 'a\t"b".py'])
+def test_no_name_is_too_odd_to_be_compared(shop, calib, monkeypatch, capsys, name):
+    r = better_readme(shop, calib, monkeypatch)
+    sh(shop, "switch", "-q", r["branch"])
+    write(shop, name, "x = 1\n")
+    commit(shop, "odd")
+    taken_but_for(shop, r["branch"], name)
+    before = left(shop)
+    code, out, _ = clean(capsys, shop, "-y")
+    assert (code, left(shop)) == (0, before), out
+    sh(shop, "reset", "-q", "--hard", "HEAD~1")
+    take(shop, r["branch"], "squash")
+    assert clean(capsys, shop, "-y")[0] == 0 and left(shop) == ([], [])
+
+
 def test_what_the_user_has_taken_out_again_is_not_missed(shop, calib, monkeypatch, capsys):
     """They want the work, but not that of the last job."""
     r = do(shop, calib, monkeypatch, "bughunt")
@@ -396,13 +471,13 @@ def test_a_new_version_of_a_submodule_counts_whatever_the_settings_say(shop, cal
     assert (code, left(shop)) == (0, before), out
 
 
-@pytest.mark.parametrize("name", ["refs/heads/review", "refs/remotes/origin/HEAD"])
-def test_a_second_name_for_a_branch_is_no_other_branch(shop, calib, monkeypatch, capsys, asked, name):
+@pytest.mark.parametrize("name, where", [("refs/heads/review", "heads"), ("refs/remotes/origin/HEAD", "heads"),
+                                         ("refs/remotes/origin/HEAD", "remotes/origin")])
+def test_a_second_name_for_a_branch_is_no_other_branch(shop, calib, monkeypatch, capsys, asked, name, where):
     r = do(shop, calib, monkeypatch, "bughunt")
-    branch = f"refs/heads/{r['branch']}"
-    if name.startswith("refs/remotes"):  # a run's branch can be the default one of a server
-        sh(shop, "update-ref", branch := f"refs/remotes/origin/{r['branch']}", r["branch"])
-    sh(shop, "symbolic-ref", name, branch)
+    if where != "heads":  # a run's branch can be the default one of a server
+        sh(shop, "update-ref", f"refs/{where}/{r['branch']}", r["branch"])
+    sh(shop, "symbolic-ref", name, f"refs/{where}/{r['branch']}")
     before = left(shop)
     code, out, _ = clean(capsys, shop, "-y")
     assert (code, left(shop)) == (0, before), out
@@ -471,6 +546,16 @@ def test_a_record_can_be_none(shop, calib, monkeypatch, capsys):
         assert (code, left(shop)) == (0, before) and "is not from a run here" in out[1]
     sh(shop, "merge", "-q", r["branch"])
     assert clean(capsys, shop, "-y")[0] == 0 and left(shop) == ([], [])
+
+
+def test_a_record_cannot_give_git_orders(shop, calib, monkeypatch, capsys, tmp_path):
+    """What it calls the commit that the run began from goes to git."""
+    do(shop, calib, monkeypatch, "bughunt")
+    [record] = laststand.state_dir(shop).glob("run-*.json")
+    record.write_text(json.dumps(json.loads(record.read_text()) | {"base": f"--output={tmp_path / 'oops'}"}))
+    before = left(shop)
+    code, out, _ = clean(capsys, shop, "-y")
+    assert (code, left(shop)) == (0, before) and not (tmp_path / "oops").exists(), out
 
 
 @pytest.mark.parametrize("where", ["here", "in another folder"])
@@ -568,6 +653,26 @@ def test_runs_that_began_in_the_same_second_go_together_or_not_at_all(shop, cali
     assert out[1] == f"keep: {first['branch']} and {second['branch']} and 6 files: 1 commit is in no other branch"
     take(shop, second["branch"], "fast-forward")
     assert clean(capsys, shop, "-y")[0] == 0 and left(shop) == ([], [])
+
+
+def test_each_run_is_compared_with_where_it_began(shop, calib, monkeypatch, capsys, clock):
+    """Even of two that began in the same second. The second one takes back what the user has taken from the first."""
+    clock.step = 0
+    good = (shop / "README.md").read_text()
+    first = do(shop, calib, monkeypatch, "bughunt", work=lambda folder, *_: write(folder, "README.md", "# Better\n"))
+    sh(shop, "merge", "-q", "--squash", first["branch"])
+    commit(shop, "all of it")
+
+    def back(folder, *_):
+        write(folder, "README.md", good)
+        write(folder, "new.py", "x = 1\n")
+    second = do(shop, calib, monkeypatch, "docs", work=back)
+    sh(shop, "checkout", second["branch"], "--", "new.py")
+    commit(shop, "only this")
+    before = left(shop)
+    code, out, _ = clean(capsys, shop, "-y")
+    assert (code, left(shop)) == (0, before)
+    assert out[1] == f"keep: {first['branch']} and {second['branch']} and 6 files: 1 commit is in no other branch"
 
 
 def test_a_run_that_had_to_leave_its_first_branch(shop, calib, monkeypatch, capsys):
