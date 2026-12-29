@@ -4872,7 +4872,7 @@ class Plan:
         """Find the jobs, and choose."""
         s, args, budget, past, calib = self.s, self.args, self.args.budget, self.past, self.calib
         self.find()
-        self.capacity, self.picks, self.standby = budget.left - budget.total * args.reserve, [], []
+        self.picks, self.standby = [], []
         per_kind, dropped = 5, 0
         while True:  # burn mode: widen the job pool until it can soak up the whole budget
             tasks = build_tasks(s, args.task, args.write_task, per_kind, args.max_commits, past)
@@ -4912,7 +4912,7 @@ class Plan:
         elif args.goal and all(goal_affinity(args.goal, t.kind) == 1.0 for t in tasks):
             self.notes.append("goal matched no kind of job; values are generic. Try --smart")
         price(tasks, args.goal, budget, self.models, calib, past=past)
-        self.capacity = capacity = budget.left - budget.total * args.reserve
+        capacity = self.capacity  # without what --smart has cost
         draft = best_plan([t for t in tasks if t.kind != "commits"], capacity, allowed_tiers(tasks, args.mode),
                           args.max_commits)
         expect(tasks, sum(t.write for t, _ in draft))
@@ -4943,6 +4943,11 @@ class Plan:
             if w.kind in SHARED and not args.thrifty and w.resets < self.began + args.deadline:
                 self.notes.append(f"{w.name}: that resets before the deadline. What runs after it uses up the next "
                                   "one")
+
+    @property
+    def capacity(self) -> float:
+        """What the jobs may cost, all together."""
+        return max(0.0, self.args.budget.left - self.args.budget.total * self.args.reserve)
 
     @property
     def used(self) -> float:
@@ -5077,7 +5082,7 @@ class Plan:
         budget, self.record = self.args.budget, r
         say(f"\ndone: {counts(r['jobs'])}")
         say(f"spent: {budget.fmt(r['spent'])} of {budget.fmt(r['budget'])} ({r['spent'] / r['budget']:.0%})")
-        if r["exit"] != 2 or not self.alone:  # main() says so in the end
+        if r["exit"] != 2:  # main() says so in the end
             say(ended(r))
         for note in r["notes"]:
             say(f"note: {note}")
@@ -5204,7 +5209,7 @@ class Several:
     def share(self, plan: Plan, later: list, money: float, commits: int) -> None:
         """Give this repository its part of what is left for all. The `later` ones are still to come."""
         args, budget, still = plan.args, plan.args.budget, len(later) + 1
-        budget.total = (max(0.0, money) / still + budget.spent) / (1 - args.reserve)  # see Plan.fill()
+        budget.total = (max(0.0, money) / still + budget.spent) / (1 - args.reserve)  # see Plan.capacity
         # Some repositories say themselves how many commits they take. More than that would be lost on them.
         part = max(commits // still, commits - sum(other.takes for other in later), 0)
         args.max_commits = min(plan.takes, part)
@@ -5236,7 +5241,7 @@ class Several:
         goals = {plan.args.goal for plan in plans}  # a repository can ask for one of its own
         first.show_terms(self.budget, first.args.goal if len(goals) == 1 else "")
         first.show_counting()
-        self.notes += [note for note in first.notes if len(plans) > 1 and all(note in plan.notes for plan in plans)]
+        self.notes += [note for note in first.notes if all(note in plan.notes for plan in plans)]
         for plan in plans:
             say(f"\n{self.name(plan)}\nplan: {plan.headline()}")
             if len(goals) > 1 and plan.args.goal:
@@ -5255,11 +5260,7 @@ class Several:
 
     def document(self) -> dict:
         """All plans, for a program."""
-        documents = []
-        for plan in self.plans:
-            put_back(plan.tables)
-            documents.append(plan.document())
-        args, budget = self.args, self.budget
+        documents, args, budget = [plan.document() for plan in self.plans], self.args, self.budget
         return self.with_those_left_out(
             repositories=documents, mode=args.mode, unit=budget.unit, budget=budget.total, reserve=args.reserve,
             may_spend=round(self.capacity, 4), planned=round(self.used, 4), deadline=args.deadline,
@@ -5327,7 +5328,8 @@ class Several:
     def no_more(self, deadline: float | None) -> str:
         """Why no other repository gets its turn, or ""."""
         late = deadline is not None and time.time() >= deadline
-        return "interrupted" if HURRY else self.ended or "the deadline has come" * late
+        return ("interrupted" if HURRY else self.ended or "the deadline has come" * late
+                or "the budget is used up" * (self.capacity <= 0))
 
     def over(self, stop: str) -> None:
         """Say what all runs have brought together, and put their records into one document."""
