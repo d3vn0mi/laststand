@@ -548,6 +548,28 @@ def test_what_the_scoring_costs_is_paid_by_all(tmp_path, capsys, monkeypatch, tu
         out["why"].endswith(" jobs fits into the 0 tokens that it may spend") for out in plan["left_out"])
 
 
+def test_scoring_that_costs_more_than_its_part_makes_the_other_plans_smaller(tmp_path, capsys, monkeypatch):
+    roots, costs = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))], []
+
+    def scored(s, tasks, goal, budget, *_, **__):
+        budget.spent += costs.pop(0)
+        return "scored"
+    monkeypatch.setattr(laststand, "smart_score", scored)
+    costs[:] = 1_000, 60_000  # the second one has 48k
+    code, plan, err = planned(capsys, *roots, "-b", "100k", "--smart")
+    [one], [two] = plan["repositories"], plan["left_out"]
+    assert code == 0 and plan["may_spend"] == one["may_spend"] == pytest.approx(34_000)
+    assert 0 < plan["planned"] == one["planned"] <= 34_000 and one["notes"].count("scored") == 1
+    assert two["why"].endswith(" jobs fits into the 0 tokens that it may spend")
+    assert re.search(r"^plan: \d+ jobs in 1 repository, for \S+ tokens of the 34\.0k tokens that it may spend \(\d\d%",
+                     err, re.M)
+    costs[:] = 1_000, 100_000  # now nothing is left
+    code, plan, err = planned(capsys, *roots, "-b", "100k", "--smart")
+    assert code == 1 and plan["repositories"] == [] and plan["may_spend"] == 0
+    assert all(out["why"].endswith(" jobs fits into the 0 tokens that it may spend") for out in plan["left_out"])
+    assert "-" not in re.search(r"^plan: .*", err, re.M)[0]
+
+
 def test_what_keeps_all_of_them_from_starting_is_said_once(tmp_path, capsys, monkeypatch):
     roots = [sized(tmp_path, name, 2) for name in ("one", "two", "three")]
     code, out, err = call(capsys, "run", *roots, "-b", "2M")

@@ -4934,6 +4934,13 @@ class Plan:
                 raise NoStart(f"{live.over}. No job was started")
         elif args.goal and all(goal_affinity(args.goal, t.kind) == 1.0 for t in tasks):
             self.notes.append("goal matched no kind of job; values are generic. Try --smart")
+        self.found = self.notes  # they stay, whatever is chosen
+        self.choose()
+
+    def choose(self) -> None:
+        """Choose from these jobs. Among several repositories, that can be necessary twice: see Several.do()."""
+        args, budget, past, calib, tasks = self.args, self.args.budget, self.past, self.calib, self.tasks
+        self.standby, self.notes = [], [*self.found]
         price(tasks, args.goal, budget, self.models, calib, past=past)
         capacity = self.capacity  # without what --smart has cost
         draft = best_plan([t for t in tasks if t.kind != "commits"], capacity, allowed_tiers(tasks, args.mode),
@@ -5201,6 +5208,8 @@ class Several:
         self.some_are_left()
         self.plans.sort(key=lambda plan: plan.s.tokens)
         self.each(self.fill)
+        if self.used > self.capacity:  # for one of them, --smart has cost more than the part of that one
+            self.each(lambda plan: self.fill(plan, Plan.choose))
         self.show()
         if self.args.cmd == "plan":
             return 0 if self.plans else 1, self.document()
@@ -5234,7 +5243,7 @@ class Several:
     @property
     def capacity(self) -> float:
         """What all of them may still spend."""
-        return self.budget.left - self.budget.total * self.args.reserve
+        return max(0.0, self.budget.left - self.budget.total * self.args.reserve)
 
     @property
     def used(self) -> float:
@@ -5248,16 +5257,16 @@ class Several:
         part = max(commits // still, commits - sum(other.takes for other in later), 0)
         args.max_commits = min(plan.takes, part)
 
-    def fill(self, plan: Plan) -> None:
-        """Find the jobs for this one, and choose."""
-        turn = self.plans.index(plan)
+    def fill(self, plan: Plan, step=Plan.fill) -> None:
+        """Find the jobs for this one, and choose. Or only choose."""
+        turn, known = self.plans.index(plan), plan.args.budget.spent
         before, later = self.plans[:turn], self.plans[turn + 1:]
         self.share(plan, later, self.capacity - sum(other.used for other in before),
                    self.args.commits_in_all - sum(t.write for other in before for t, _ in other.picks))
         try:
-            plan.fill()
+            step(plan)
         finally:
-            self.budget.spent += plan.args.budget.spent  # by --smart
+            self.budget.spent += plan.args.budget.spent - known  # by --smart
 
     def show(self) -> None:
         """All plans: first what goes for all of them, then a part for each, and in the end what is left to say."""
