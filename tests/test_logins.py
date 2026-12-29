@@ -15,7 +15,7 @@ import pytest
 import test_several
 from laststand import Result
 
-from conftest import NORMAL, REAL_CLAUDE_CLI, REAL_RUN_CLAUDE, answer_auth, records, sh, write
+from conftest import NORMAL, PLAN_LOGIN, REAL_CLAUDE_CLI, REAL_RUN_CLAUDE, answer_auth, records, sh, write
 from test_several import a_repo, call, planned, ran, sized
 from test_settings import ours, theirs
 

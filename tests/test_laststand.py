@@ -1022,6 +1022,13 @@ def test_plan_says_who_pays_and_never_who_you_are(repo, monkeypatch, capsys, aut
     assert not any(v in out.out + out.err for v in IDENTITY.values())
 
 
+@pytest.mark.parametrize("late", ["--version", "status"])
+def test_a_claude_that_takes_too_long_to_say_who_pays_is_no_reason_to_stop(repo, monkeypatch, capsys, late):
+    answer_auth(monkeypatch, PLAN_LOGIN, late=late)
+    assert laststand.main(["plan", str(repo), "-b", "2M"]) == 0
+    assert "paid by: unknown (`claude" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("name", ["ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"])
 def test_a_token_in_the_environment_can_be_that_of_a_plan_or_not(repo, monkeypatch, capsys, name):
     monkeypatch.setenv(name, "made-up")

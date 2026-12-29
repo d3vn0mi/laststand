@@ -30,10 +30,13 @@ KEY_LOGIN = {"loggedIn": True, "authMethod": "api_key", "apiProvider": "firstPar
              "apiKeySource": "ANTHROPIC_API_KEY", **IDENTITY}
 
 
-def answer_auth(monkeypatch, auth, version="2.1.358 (Claude Code)", usage="", by_settings=None):
+def answer_auth(monkeypatch, auth, version="2.1.358 (Claude Code)", usage="", by_settings=None, late=None):
     """A `claude` that only answers the free questions; a job must never reach it. `by_settings` is who is logged in for
-    a session that reads the user's own settings of Claude Code, if that is somebody else. A job reads none."""
+    a session that reads the user's own settings of Claude Code, if that is somebody else. A job reads none. The
+    question that ends with `late` gets no answer in time."""
     def cli(args, login, timeout=30):
+        if args[-1] == late:
+            raise subprocess.TimeoutExpired("claude", timeout)
         out = {"--version": version, "--restricted auth status": auth, "auth status": by_settings or auth,
                "-p /usage": usage}[" ".join(args[:2] if args[0] == "-p" else args)]
         return subprocess.CompletedProcess(args, 0, out if isinstance(out, str) else json.dumps(out), "")
