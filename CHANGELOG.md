@@ -8,6 +8,11 @@ settled.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
+Runs leave branches and files behind. One command now finds those that you no longer need, and removes them once you
+agree.
+
 ### Added
 
 - `laststand clean` lists the branches, reports, answers and patches that earlier runs have left behind, asks, and
