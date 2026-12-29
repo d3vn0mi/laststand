@@ -657,6 +657,18 @@ def test_what_one_does_not_commit_the_others_may(tmp_path, capsys, monkeypatch, 
     assert "\nended: a run makes at most 6 commits, 3 of them here, unless --max-commits says otherwise\n" in out
 
 
+def test_the_limit_that_has_ended_it_is_the_one_that_is_named(tmp_path, capsys, monkeypatch, turns):
+    """The plan had less room for the second one, because the first one wanted some as well. It has not taken any."""
+    one, two = sized(tmp_path, "one", 5), sized(tmp_path, "two", 6)
+    write(two, "laststand.toml", "[settings]\nmax-commits = 4\n")
+    write(laststand.HOME, "config.toml", "[settings]\nmax-commits = 6\n")
+    Team(monkeypatch, work=lambda folder, prompt, live: "two" in str(folder) and todo(folder, prompt, live) or None)
+    out = call(capsys, "run", one, two, "-b", "3M", "--yes", "--only", "todo")[1]
+    assert "\nnote: a run makes at most 6 commits, 3 of them here, because somebody has to review them. " in out
+    assert [turn.commits for turn in turns] == [3, 4]
+    assert "\nended: a run makes at most 4 commits, unless --max-commits says otherwise\n" in out
+
+
 def test_what_the_jobs_of_one_have_taken_counts_for_those_of_the_next(tmp_path, capsys, monkeypatch):
     roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))]
     Team(monkeypatch, work=todo)

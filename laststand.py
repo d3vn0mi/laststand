@@ -4739,7 +4739,7 @@ class Plan:
     def __init__(self, args, root: Path, login: Login | None = None):
         self.args, self.root, self.began, self.notes = args, root, time.time(), []
         self.login, self.calib = login or Login(), Calibration()
-        self.takes, self.at_most = args.max_commits, f"a run makes at most {many(args.max_commits, 'commit')}"
+        self.takes = args.max_commits  # among several repositories, it can be fewer: see Several.share()
         self.alone = True  # or it is one of several
         self.nothing = ""  # why there is nothing to run
         self.record: dict = {}  # of the run, once it is over
@@ -4956,6 +4956,13 @@ class Plan:
     @property
     def used(self) -> float:
         return sum(o.cost for _, o in self.picks)
+
+    @property
+    def at_most(self) -> str:
+        """How many commits there can be. Among several repositories, this one may get fewer than it takes."""
+        in_all, here = self.args.commits_in_all, self.args.max_commits
+        return "a run makes at most " + (many(here, "commit") if here == self.takes else
+                                         f"{many(in_all, 'commit')}, {here} of them here")
 
     @property
     def full(self) -> bool:
@@ -5217,8 +5224,6 @@ class Several:
         # Some repositories say themselves how many commits they take. More than that would be lost on them.
         part = max(commits // still, commits - sum(other.takes for other in later), 0)
         args.max_commits = min(plan.takes, part)
-        if part < plan.takes:
-            plan.at_most = f"a run makes at most {many(args.commits_in_all, 'commit')}, {part} of them here"
 
     def fill(self, plan: Plan) -> None:
         """Find the jobs for this one, and choose."""
