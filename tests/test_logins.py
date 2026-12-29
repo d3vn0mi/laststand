@@ -652,14 +652,15 @@ def test_nobody_is_asked_about_a_folder_that_is_not_there(tmp_path, capsys, star
     """`claude` would make it."""
     shop, folder = a_repo(tmp_path, "shop"), tmp_path / "claude-work"
     ours(table("work", shop, folder=folder))
-    said = f"nobody is logged in for [login.work]. To do so, run `claude` once with CLAUDE_CONFIG_DIR={folder}"
+    said = ("nobody is logged in for [login.work]. To do so, run `claude` once with "
+            f"CLAUDE_CONFIG_DIR={folder.as_posix()}")
     code, out, err = call(capsys, "run", shop, "-b", "2M", "--yes")
     assert (code, out, err) == (2, "", f"error: {said}\n") and started() == [] and not folder.exists()
     code, out, _ = call(capsys, "plan", shop, "-b", "2M")
     assert code == 0 and said in out  # a plan is possible all the same
     ours(table("work", shop, folder=tmp_path / "claude work"))
     quote = '"' if laststand.WINDOWS else "'"
-    said = f" with CLAUDE_CONFIG_DIR={quote}{tmp_path / 'claude work'}{quote}\n"
+    said = f" with CLAUDE_CONFIG_DIR={quote}{tmp_path.as_posix()}/claude work{quote}\n"
     assert call(capsys, "run", shop, "-b", "2M", "--yes")[2].endswith(said)  # so that it can be copied
 
 

@@ -48,6 +48,9 @@ def _isolate(tmp_path, monkeypatch):
     laststand.start_over()  # without the settings of the test before
     monkeypatch.setattr(laststand, "HOME", tmp_path / "home")
     monkeypatch.setenv("LASTSTAND_HOME", str(tmp_path / "home"))  # for tests that start it as a program
+    (tmp_path / "me").mkdir()
+    for name in "HOME", "USERPROFILE":  # some machines have the temporary folder in there: then all paths begin with ~
+        monkeypatch.setenv(name, str(tmp_path / "me"))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "no-gitconfig"))  # not the developer's own settings
     for k, v in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@t"),
                  ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@t")):

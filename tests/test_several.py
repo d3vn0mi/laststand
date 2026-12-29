@@ -681,7 +681,7 @@ def test_each_repository_gets_a_branch_and_a_report_of_its_own(tmp_path, capsys,
     for root, count in (small, 2), (big, 5):
         [branch], [r] = branches(root), records(root)
         assert r["branch"] == branch and len(sh(root, "log", "--format=%h", f"main..{branch}").split()) == count
-        assert f"\nchanges: on branch {branch}, to see with: git -C {root} diff HEAD...{branch}\n" in out
+        assert f"\nchanges: on branch {branch}, to see with: git -C {root.as_posix()} diff HEAD...{branch}\n" in out
         assert f"\nreport: {laststand.state_dir(root)}{os.sep}report-{r['stamp']}.md\n" in out
         assert not sh(root, "status", "--porcelain") and len(sh(root, "worktree", "list").splitlines()) == 1
     assert out.endswith(
