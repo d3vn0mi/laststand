@@ -4141,14 +4141,40 @@ class Rest:
 
     def __str__(self) -> str:
         patches = sum(path.suffix == ".patch" for path in self.files)
-        files = amount([], self.files.values()) + f" ({many(patches, 'patch')})" * bool(patches)
+        files = many(sum(self.files.values()), "file") + f" ({many(patches, 'patch')})" * bool(patches)
         return " and ".join([*self.branches, *([files] if self.files else [])]) + (
             "" if self.branches else f" of run {self.stamp}")
 
+    def remove(self, root: Path) -> list:
+        """Remove the branches, and then the files: only they say what is on a branch. What is gone is not in here any
+        more. Returns what to say about the rest."""
+        for name, end in list(self.branches.items()):
+            if git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}") != end:
+                return [f"run {self.stamp} stays: {name} has changed in the meantime"]
+            p = _git(root, "branch", "-D", "--", name)  # not if somebody has checked it out by now
+            if p.returncode:
+                return [f"run {self.stamp} stays: {one_line(p.stderr)}"]
+            del self.branches[name]
+        said = []
+        for path in list(self.files):
+            try:
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+                del self.files[path]
+            except (OSError, RecursionError) as e:
+                said.append(f"{path} stays: {one_line(getattr(e, 'strerror', '') or str(e))}")
+        return said
 
-def amount(branches, files) -> str:
-    """How much that is. `files` has a number for each file or folder."""
-    return " and ".join(many(n, what) for n, what in ((len(branches), "branch"), (sum(files), "file")) if n)
+
+def size(rests: list) -> tuple[int, int]:
+    """How many branches and how many files there are in all of them."""
+    return sum(len(rest.branches) for rest in rests), sum(sum(rest.files.values()) for rest in rests)
+
+
+def amount(branches: int, files: int) -> str:
+    return " and ".join(many(n, what) for n, what in ((branches, "branch"), (files, "file")) if n)
 
 
 def commits_of(state: Path, stamp: str) -> set | None:
@@ -4223,7 +4249,8 @@ def clean(root: Path, everything: bool, sure: bool) -> tuple[int, dict]:
             say("clean: earlier runs have left nothing here")
             return 0, {}
         go = [rest for rest in rests if rest.goes or rest.goes is None and everything]
-        total = amount([name for rest in go for name in rest.branches], [n for rest in go for n in rest.files.values()])
+        branches, files = size(go)
+        total = amount(branches, files)
         say(f"clean: {total or 'nothing'} can go")
         stay = [rest for rest in rests if rest not in go]
         for rest in stay:
@@ -4246,15 +4273,24 @@ def clean(root: Path, everything: bool, sure: bool) -> tuple[int, dict]:
             only = f", and with them the only copy of {many(count, 'commit')}" if count else ""
             if not confirm(f"\nRemove {total}{only}? [y/N] "):
                 return 1, {}
+        note_signals()  # none can hit any more in the middle of a run
+        stays = []
         for rest in go:
-            for name in rest.branches:
-                git(root, "branch", "-D", "--", name, check=True)
-            for path in rest.files:
-                shutil.rmtree(path) if path.is_dir() else path.unlink()
-        say(f"removed: {total}")
-        for name, end in lost.items() if count else ():
-            say(f"note: as long as git still has these commits, this brings them back: git branch {name} {end[:12]}")
-        return 0, {}
+            if not HURRY:
+                stays += rest.remove(root)
+        now = size(go)
+        if gone := amount(branches - now[0], files - now[1]):
+            say(f"removed: {gone}")
+        still_here = {name for rest in go for name in rest.branches}
+        for name, end in lost.items():
+            if count and name not in still_here:
+                say(f"note: to bring it back, as long as git still has it: git branch {name} {end[:12]}")
+        for why in stays:
+            say(f"note: {why}")
+        if HURRY:
+            say("interrupted, the rest stays")
+            return 130, {}
+        return (2, {"stop": "not all of it could be removed"}) if stays else (0, {})
 
 
 # ----------------------------------------------------------------- command line
