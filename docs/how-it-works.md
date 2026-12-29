@@ -282,6 +282,10 @@ the tests always see everything together. Two jobs can each pass them alone, and
 Other jobs go on meanwhile, but none on the same file. With a deadline, an editing job only starts if there is time left
 for its tests as well.
 
+Work that is not finished is tested too, for example that of a job that was stopped at its cap. It never lands, because
+nobody knows what was still to come. But the status of the job says whether your tests pass with it. That helps you to
+decide whether its patch is of any use.
+
 After two failures in a row laststand also runs the tests without any new work. If they fail then too, it is not the
 jobs' fault. Maybe a server is down that they need. No other editing job starts then, because its work could not land.
 

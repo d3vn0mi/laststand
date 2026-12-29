@@ -17,6 +17,7 @@ import laststand
 from conftest import QUIET, gone, only_checkout, patch_of, picture, records, report, sh, until, write
 from laststand import WINDOWS, Result, build_tasks, execute, parse_budget, price, scan
 from test_parallel import Team, edits, reports, statuses
+from test_settings import excluding
 
 PYTHON = f'"{sys.executable}"'
 # A test suite of the user's: every *.py below src has to compile, and a file must not say what `never.txt` forbids.
@@ -1145,6 +1146,134 @@ def test_an_interrupt_is_not_taken_for_tests_that_fail_by_themselves(tested, cal
     r = run(tested, calib, edits("a", "b"), test=command)
     assert r["stop"] == "interrupted" and trials[4].cut
     assert statuses(r)["edit 2"].startswith("parked: the tests fail with it: SyntaxError")
+
+
+# ------------------------------------------------------------ work that is not finished
+
+def stopped(*files, text="x = 1\n", error="stopped at its cost cap"):
+    """A job that writes these files, or one in src that is named after it, and is stopped before it is done."""
+    def job(folder, prompt, live):
+        for name in files or [f"src/{prompt[-1]}.py"]:
+            write(folder, name, text)
+        return Result(False, 5000, 0.02, error=error)
+    return job
+
+
+def settled(said, number):
+    """Wait until the run has said its last word about this job."""
+    return until(lambda: any(line.startswith(f"  [{number}] ") and "tokens, $" in line for line in said))
+
+
+@pytest.mark.parametrize("name, text, told", [
+    ("src/a.py", "x = 1\n", "The tests pass with what it has done ("),
+    ("lib/a.py", "x = 1\n", "The tests pass with what it has done, but they do not look at lib/a.py ("),
+    ("src/a.py", "def (\n", "The tests fail with it: SyntaxError"),
+])
+def test_the_tests_look_at_unfinished_work_too_but_it_never_lands(tested, calib, monkeypatch, name, text, told):
+    """It is paid for, so somebody may want to use it. But nobody knows what was still to come."""
+    Team(monkeypatch, work=stopped(name, text=text))
+    before, (said, say) = picture(tested), heard()
+    r = run(tested, calib, edits("a"), say=say)
+    [job] = r["jobs"]
+    assert job["status"].startswith(f"failed: stopped at its cost cap. {told}") and name in patch_of(r, job)
+    assert (job["verdict"], job["rejected"], job["commit"]) == ("failed", False, "")
+    assert r["branch"] == "" and r["value"] == 0 and picture(tested) == before and only_checkout(tested)
+    assert any(line.startswith("  [1] failed: stopped at its cost cap. Now the tests, with its work") for line in said)
+
+
+def test_other_work_does_not_build_on_what_is_unfinished(tested, calib, monkeypatch):
+    half, whole = stopped(), lambda folder, prompt, live: write(folder, "src/whole.py", "x = 1\n")
+    Team(monkeypatch, work=lambda folder, prompt, live: (half if prompt == "edit 1" else whole)(folder, prompt, live))
+    r = run(tested, calib, edits("a", "b"))
+    files = sh(tested, "ls-tree", "-r", "--name-only", r["branch"]).splitlines()
+    assert verdicts(r) == {"edit 1": "failed", "edit 2": "verified"}
+    assert "src/whole.py" in files and "src/1.py" not in files
+
+
+@pytest.mark.parametrize("bad", [False, True])
+def test_unfinished_work_says_nothing_about_the_tests_themselves(tested, calib, monkeypatch, bad):
+    """However many of them there are in a row: the others go on."""
+    Team(monkeypatch, work=stopped(text="def (\n" if bad else "x = 1\n"))
+    r = run(tested, calib, edits(*"abcd"))
+    assert list(verdicts(r).values()) == ["failed"] * 4 and r["stop"] == "all jobs done" and not r["notes"]
+
+
+def test_tests_that_begin_to_fail_by_themselves_are_noticed_with_unfinished_work_too(tested, calib, monkeypatch,
+                                                                                     tmp_path):
+    mark, (said, say), half = tmp_path / "the server is down", heard(), stopped()
+    command = suite(tested, f"import pathlib\nassert not pathlib.Path({str(mark)!r}).exists(), 'no server'\n" + CHECK)
+
+    def job(folder, prompt, live):
+        mark.touch()
+        assert prompt == "edit 1" or settled(said, int(prompt[-1]) - 1)
+        return half(folder, prompt, live)
+    Team(monkeypatch, work=job)
+    r = run(tested, calib, edits(*"abcd"), test=command, say=say)
+    assert "the tests have begun to fail without any new work as well" in r["notes"][0]
+    assert statuses(r)["edit 2"].startswith("failed: stopped at its cost cap. The tests have begun to fail without it")
+    assert r["skipped"] == ["edit 4"]  # the third one had begun by then
+
+
+def test_a_stopped_job_that_has_changed_nothing_needs_no_test(tested, calib, monkeypatch, trials):
+    Team(monkeypatch, work=lambda *_: Result(False, 5000, 0.02, error="stopped at its cost cap"))
+    r = run(tested, calib, edits("a"))
+    assert statuses(r) == {"edit 1": "failed: stopped at its cost cap"} and len(trials) == 2
+
+
+@pytest.mark.parametrize("end", ["interrupt", "deadline"])
+def test_nobody_waits_for_the_tests_of_unfinished_work_once_the_run_is_over(tested, calib, monkeypatch, trials, end):
+    job = stopped(error="interrupted")
+
+    def ends(folder, prompt, live):
+        if end == "interrupt":
+            signal.raise_signal(signal.SIGINT)
+        else:
+            monkeypatch.setattr(laststand.Run, "ended", lambda self: "the deadline has come")
+        return job(folder, prompt, live)
+    Team(monkeypatch, work=ends)
+    r = run(tested, calib, edits("a"))
+    assert statuses(r)["edit 1"].startswith("failed: interrupted (its changes: out/") and len(trials) == 2
+
+
+def test_an_interrupt_ends_the_tests_of_unfinished_work(tested, calib, monkeypatch, tmp_path):
+    monkeypatch.setattr(laststand, "GRACE", 1)
+    mark = tmp_path / "waits"
+    command = suite(tested, waits_for(tmp_path / "never", mark=mark))
+    threading.Thread(target=lambda: until(mark.exists) and signal.raise_signal(signal.SIGINT), daemon=True).start()
+    Team(monkeypatch, work=stopped())
+    r = run(tested, calib, edits("a"), test=command)
+    [job] = r["jobs"]
+    assert job["status"].startswith("failed: stopped at its cost cap. No test result (interrupted) (")
+    assert job["verdict"] == "failed" and "src/1.py" in patch_of(r, job) and only_checkout(tested)
+
+
+def test_unfinished_work_that_does_not_fit_is_not_tested_and_says_why(tested, calib, monkeypatch, trials):
+    """Another job has changed the same line, and has landed meanwhile."""
+    (said, say), half = heard(), stopped("src/beta.py", text="x = 2\n")
+
+    def job(folder, prompt, live):
+        if prompt == "edit 1":
+            return write(folder, "src/beta.py", "x = 1\n")
+        assert settled(said, 1)
+        return half(folder, prompt, live)
+    Team(monkeypatch, 2, work=job)
+    r = run(tested, calib, edits("a", "b"), 2, say=say)
+    assert verdicts(r) == {"edit 1": "verified", "edit 2": "failed"} and len(trials) == 2 + 2
+    assert statuses(r)["edit 2"].startswith("failed: stopped at its cost cap. Another job has changed src/beta.py ")
+
+
+@pytest.mark.parametrize("test, told", [
+    (SUITE, ". It has changed never.txt, which is off limits (never.txt) (its changes: out/"),
+    ("", " (its changes: out/"),
+])
+def test_unfinished_work_on_what_is_off_limits_is_not_tested(tested, calib, monkeypatch, trials, test, told):
+    """And without tests, nobody looks at unfinished work at all."""
+    Team(monkeypatch, work=stopped("never.txt", text=""))
+    s = excluding(tested, "never.txt")
+    s.test = test
+    r = execute(s, edits("a"), parse_budget("2M"), calib, "", ["opus"], **QUIET)
+    assert statuses(r)["edit 1"].startswith(f"failed: stopped at its cost cap{told}")
+    assert verdicts(r) == {"edit 1": "failed"} and len(trials) == (2 if test else 0)
 
 
 # ------------------------------------------------------------ while the tests are running

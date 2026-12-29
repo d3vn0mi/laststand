@@ -8,6 +8,11 @@ settled.
 
 ## [Unreleased]
 
+### Changed
+
+- What a job has changed before it was stopped, for example at its cap, is tested as well, and its status says whether
+  your tests pass with it. It still does not land, because nobody knows what was still to come.
+
 ### Fixed
 
 - The review of recent commits, or of uncommitted changes, knows when their diff was too long for one prompt, and is

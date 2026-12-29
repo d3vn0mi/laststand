@@ -2856,6 +2856,7 @@ class Job:
     over: bool = False  # its session is, and what that has cost is booked
     commit: str = ""  # what it has made, on top of all that has landed before
     landed: str = ""  # its verdict, once all that it has changed is on the run's branch
+    failed: str = ""  # how its status begins if its session has not ended well: its work is tested, but never lands
 
 
 # What a job that no test has looked at counts as, and how its status says it.
@@ -3119,7 +3120,8 @@ class Run:
             entry.update(output=f"out/{out.name}",
                          summary=said if task.kind == "commits" else beginning(said))
         job.over, job.future = True, None
-        if job.copy and task.write and res.ok:
+        if job.copy and task.write and (res.ok or self.bench and not self.ended()):
+            job.failed = "" if res.ok else status
             self.queue.append(job)
         else:
             if task.write and res.ok:  # a mock run: it counts them, but there are none
@@ -3140,22 +3142,26 @@ class Run:
                 if not job.landed:
                     job.commit = job.copy.commit(f"laststand: {job.task.title}", self.tip)
                     if job.commit and (touched := self.off_limits(job.commit)):
-                        self.settle(job, f"parked: it has changed {touched}", "parked", rejected=True)
+                        self.park(job, f"it has changed {touched}", rejected=True)
                         continue
                     if job.commit and self.bench:
                         if end := self.ended():
-                            self.settle(job, f"parked: no test result ({end})", "parked")
+                            self.park(job, f"no test result ({end})")
                             continue
-                        self.say(f"  [{job.number}] now the tests, with its work and all that has landed before")
+                        self.say(f"  [{job.number}] {f'{job.failed}. Now' if job.failed else 'now'} the tests, with "
+                                 "its work and all that has landed before")
                         job.live = Live(testing="the tests are")
                         job.future = self.pool.submit(self.try_out, job)
                         return
+                    if job.failed:  # and it has changed nothing
+                        self.settle(job, job.failed, "failed")
+                        continue
                     if job.commit:
                         self.publish(job)
                     job.landed = "unverified" if job.commit else "unchanged"
                 self.settle(job, LANDED[job.landed], job.landed)
             except Misfit as e:
-                self.settle(job, f"parked: {e}", "parked")
+                self.park(job, str(e))
             except RuntimeError as e:
                 self.refused(job, e)
 
@@ -3175,7 +3181,7 @@ class Run:
         """git would refuse the next one just the same, unless the user has broken it off."""
         self.look()
         self.no_more_edits("their work could not be committed either")
-        self.settle(job, f"parked: {one_line(str(why))[:300]}", "parked")
+        self.park(job, one_line(str(why))[:300])
 
     def no_more_edits(self, why: str) -> None:
         dropped = [] if self.stop else [t for t in self.pending.values() if t.write]
@@ -3294,15 +3300,17 @@ class Run:
     def judge(self, job: Job) -> None:
         """The tests have looked at what a job has made, together with all that has landed before."""
         trial = job.future.result()
-        if not (trial.why or job.landed):
+        if not (trial.why or job.landed or job.failed):
             try:
                 self.publish(job)
             except RuntimeError as e:
                 return self.refused(job, e)
             job.landed = "unverified" if trial.doubt else "verified"
-        if job.landed:
+        if not trial.why:
             self.red, self.latest, self.longest = (None, trial.seconds + trial.more,
                                                    max(self.longest, trial.seconds))
+            if job.failed:
+                return self.settle(job, f"{job.failed}. The tests pass with what it has done{trial.doubt}", "failed")
             return self.settle(job, f"ok (committed, tests pass{trial.doubt})", job.landed)
         rejected = False
         if trial.none:
@@ -3321,6 +3329,12 @@ class Run:
             output = self.state / "out" / f"{self.stamp}-{job.task.id}-tests.txt"
             output.write_text(trial.said, encoding="utf-8")
             why += f" (what they print: out/{output.name})"
+        self.park(job, why, rejected)
+
+    def park(self, job: Job, why: str, rejected: bool = False) -> None:
+        """Its work does not land. If its session has failed, that comes first: then nobody has said it was done."""
+        if job.failed:
+            return self.settle(job, f"{job.failed}. {why[:1].upper()}{why[1:]}", "failed")
         self.settle(job, f"parked: {why}", "parked", rejected)
 
     def settle(self, job: Job, status: str, verdict: str, rejected: bool = False) -> None:
