@@ -435,8 +435,8 @@ def indented(text: str) -> str:
 
 
 def many(n: int, what: str) -> str:
-    """12 jobs, but 1 job."""
-    return f"{n:,} {what}{'s' * (n != 1)}"
+    """12 jobs, but 1 job. 2 branches, but 1 branch."""
+    return f"{n:,} {what}{('es' if what.endswith('ch') else 's') * (n != 1)}"
 
 
 def some(names: list) -> str:
@@ -1359,6 +1359,8 @@ WORTH = {"kept": True, "verified": True, "dropped": False, "rejected": False}
 LITTLE = 0.1  # of the lines that a job was about. Once more than this has changed, it is worth doing again
 RUNS = 20  # so many are looked at, for each folder of a repository
 OURS = ("laststand/[0-9]*", "laststand-[0-9]*")  # the branches that runs make, here or on another computer
+# All the others, for git
+THEIRS = (*(f"--exclude={name}" for name in OURS), "--branches", *(f"--exclude=*/{name}" for name in OURS), "--remotes")
 ONE_FILE = re.compile(r":\d+ \d+ [0-9a-f]+ ([0-9a-f]+) \w\0([^\0]+)")  # in what git prints with --raw -z
 
 
@@ -1398,8 +1400,7 @@ class Past:
         # A commit that was squashed or cherry-picked has another name. But it leaves the same files.
         since = f"--since=@{max(0, min(r['began'] for r in runs) - 86_400)} +0000"  # not every clock is right
         log = _git(s.root, "-c", "diff.relative=false", "log", "--raw", "-z", "--no-abbrev", "--no-renames",
-                   "--format=%x01%H", since, "HEAD", *(f"--exclude={name}" for name in OURS), "--branches",
-                   *(f"--exclude=*/{name}" for name in OURS), "--remotes", "--")
+                   "--format=%x01%H", since, "HEAD", *THEIRS, "--")
         commits = {name: ONE_FILE.findall(files) for name, files in re.findall(r"\x01(\w+)\0([^\x01]*)", log.stdout)}
         for r in reversed(runs):  # the newest one has the last word
             with contextlib.suppress(Exception):
