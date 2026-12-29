@@ -4092,6 +4092,171 @@ def init(root: Path) -> None:
     say(f"{path} is an example. Nothing in it counts before you remove the # in front of it")
 
 
+# ----------------------------------------------------------------- what earlier runs have left behind
+
+# All of that has the time in its name at which the run began. A number behind it can belong to a second run within that
+# second, to a second branch, or to the name of a job. Nobody can tell, so all that has the same time counts as one run.
+WHEN = r"(\d{8}-\d{6})"
+RUN_BRANCH = re.compile(rf"refs/(?:heads|remotes/.+)/(laststand[/-]{WHEN}(?:-\d+)*)")
+RUN_REPORT = re.compile(rf"report-{WHEN}(?:-\d+)?\.md(?:\.new)?")
+RUN_OUTPUT = re.compile(rf"{WHEN}-.+")
+UNREAD = 7 * 86_400  # so many seconds a report stays that nobody may have read yet
+
+
+@dataclass
+class Rest:
+    """What is left of a run, and what is to become of it."""
+    stamp: str
+    began: float
+    branches: dict = field(default_factory=dict)  # those that are here: name -> its last commit
+    away: dict = field(default_factory=dict)  # those that a server had when git last asked it, by their names in git
+    files: dict = field(default_factory=dict)  # path -> how many files that is: it can be a folder
+    open: dict = field(default_factory=dict)  # those of these branches with work that no other branch has
+    goes: bool | None = None  # None: only if the user wants all to go
+    why: str = ""
+
+    def judge(self, state: Path, root: Path, used: dict) -> None:
+        """Decide about it. `used` says in which folder a branch is checked out."""
+        made = commits_of(state, self.stamp)
+        missing = {name: not_taken_over(root, end) for name, end in {**self.away, **self.branches}.items()}
+        commits = set().union(*missing.values())
+        self.open = {name: end for name, end in self.branches.items() if missing[name]}
+        only = f"{many(len(commits), 'commit')} {'is' if len(commits) == 1 else 'are'} in no other branch"
+        if places := [used[name] for name in self.branches if name in used]:
+            self.goes, self.why = False, f"it is checked out in {one_line(places[0])}"
+        elif not set(self.open.values()) <= (made or set()):
+            self.goes, self.why = False, f"{only}, and the last one is not from a run here"
+        elif commits:
+            self.why = only if self.open else f"{only} than {next(name for name in self.away if missing[name])}"
+        elif missing:
+            self.goes, self.why = True, "all of its work is in other branches"
+        elif made:
+            self.goes, self.why = True, "its branch is gone"
+        else:
+            self.why = "nobody knows any more what it has made" if made is None else "it has made no commits"
+            if time.time() - self.began > UNREAD:
+                self.goes = True
+            else:
+                self.why += ", and nobody can tell whether you have read its report"
+
+    def __str__(self) -> str:
+        patches = sum(path.suffix == ".patch" for path in self.files)
+        files = amount([], self.files.values()) + f" ({many(patches, 'patch')})" * bool(patches)
+        return " and ".join([*self.branches, *([files] if self.files else [])]) + (
+            "" if self.branches else f" of run {self.stamp}")
+
+
+def amount(branches, files) -> str:
+    """How much that is. `files` has a number for each file or folder."""
+    return " and ".join(many(n, what) for n, what in ((len(branches), "branch"), (sum(files), "file")) if n)
+
+
+def commits_of(state: Path, stamp: str) -> set | None:
+    """The commits that a run has made, from its record. None if there is no record."""
+    made = None
+    for file in state.glob(f"run-{stamp}*.json"):
+        with contextlib.suppress(Exception):  # it is not a whole one, or not one of ours
+            jobs = json.loads(file.read_text(encoding="utf-8"))["jobs"]
+            made = (made or set()) | {j["commit"] for j in jobs if j["commit"]}
+    return made
+
+
+def not_taken_over(root, end: str) -> set:
+    """The commits up to this one that are in no branch but those of laststand. There are none either if such a branch
+    has had every file just as this commit leaves it: a commit that was squashed, rebased or cherry-picked has another
+    name, but it leaves the same files."""
+    listed = git(root, "rev-list", "--boundary", end, "--not", *THEIRS, "--", check=True).split()
+    edges = [name[1:] for name in listed if name.startswith("-")]
+    how = ("--raw", "-z", "--no-abbrev", "--no-renames")
+    if edges and (start := git(root, "merge-base", "--octopus", *edges)):
+        left = set(ONE_FILE.findall(git(root, "diff-tree", "-r", *how, start, end, "--", check=True)))
+        log = git(root, "-c", "diff.relative=false", "log", *how, "--format=", *THEIRS, f"^{start}", "--", check=True)
+        if left and left <= set(ONE_FILE.findall(log)):
+            return set()
+    return {name for name in listed if not name.startswith("-")}
+
+
+def left_here(root: Path, state: Path) -> list:
+    """What earlier runs have left behind in this repository, the oldest first. Nothing counts that has another name
+    than they give."""
+    found: dict = {}
+
+    def of(stamp: str) -> Rest | None:
+        with contextlib.suppress(ValueError, OverflowError):  # there is no such day
+            began = time.mktime(time.strptime(stamp, "%Y%m%d-%H%M%S"))
+            return found.setdefault(stamp, Rest(stamp, began))
+        return None
+
+    used = {}
+    if _git_can_protect(root):
+        for line in git(root, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/remotes",
+                        check=True).splitlines():
+            end, _, ref = line.partition(" ")
+            if (m := RUN_BRANCH.fullmatch(ref)) and (rest := of(m[2])):
+                if ref.startswith("refs/heads/"):
+                    rest.branches[m[1]] = end
+                else:
+                    rest.away[ref.removeprefix("refs/remotes/")] = end
+        place = ""
+        for line in git(root, "worktree", "list", "--porcelain", check=True).splitlines():
+            what, _, value = line.partition(" ")
+            if what == "worktree":
+                place = value
+            elif what == "branch":
+                used[value.removeprefix("refs/heads/")] = place
+    for folder, pattern in (state, RUN_REPORT), (state / "out", RUN_OUTPUT):
+        for path in folder.glob("*"):
+            if (m := pattern.fullmatch(path.name)) and (rest := of(m[1])):
+                rest.files[path] = max(1, sum(len(files) for _, _, files in os.walk(path)))
+    rests = [rest for _, rest in sorted(found.items()) if rest.branches or rest.files]
+    for rest in rests:
+        rest.judge(state, root, used)
+    return rests
+
+
+def clean(root: Path, everything: bool, sure: bool) -> tuple[int, dict]:
+    """Show what earlier runs have left behind, ask, and remove it. Returns the exit code, and what has gone wrong."""
+    state = state_dir(root)
+    with run_lock(root) if state.is_dir() else contextlib.nullcontext():
+        rests = left_here(root, state)
+        if not rests:
+            say("clean: earlier runs have left nothing here")
+            return 0, {}
+        go = [rest for rest in rests if rest.goes or rest.goes is None and everything]
+        total = amount([name for rest in go for name in rest.branches], [n for rest in go for n in rest.files.values()])
+        say(f"clean: {total or 'nothing'} can go")
+        stay = [rest for rest in rests if rest not in go]
+        for rest in stay:
+            say(f"keep: {rest}: {rest.why}")
+        if more := sum(rest.goes is None for rest in stay):
+            which = f"{more} of these" if more < len(stay) else "this" if more == 1 else "these"
+            say(f"note: --all would remove {which} as well")
+        for rest in go:
+            say(f"remove: {rest}: {rest.why}")
+        if not go:
+            return 0, {}
+        lost = {name: end for rest in go for name, end in rest.open.items()}
+        others = [f"--exclude={name}" for rest in go for name in rest.branches] + ["--branches", "--tags", "--remotes"]
+        count = int(git(root, "rev-list", "--count", *lost.values(), "--not", *others, "--", check=True)) if lost else 0
+        if count:
+            say("note: jobs whose work you throw away are worth less here from then on")
+        if not sure:
+            if not somebody_is_here():
+                raise RuntimeError("nobody is here to agree to that. With --yes, it goes without a question")
+            only = f", and with them the only copy of {many(count, 'commit')}" if count else ""
+            if not confirm(f"\nRemove {total}{only}? [y/N] "):
+                return 1, {}
+        for rest in go:
+            for name in rest.branches:
+                git(root, "branch", "-D", "--", name, check=True)
+            for path in rest.files:
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+        say(f"removed: {total}")
+        for name, end in lost.items() if count else ():
+            say(f"note: as long as git still has these commits, this brings them back: git branch {name} {end[:12]}")
+        return 0, {}
+
+
 # ----------------------------------------------------------------- command line
 
 def command_line() -> argparse.ArgumentParser:
@@ -4159,6 +4324,12 @@ def command_line() -> argparse.ArgumentParser:
             p.add_argument("--executor", choices=["claude", "mock"],
                            help="mock: go through the whole run without spending or changing anything")
             p.add_argument("-y", "--yes", action="store_true", help="do not ask before spending")
+    text = "list what earlier runs have left behind here, ask, then remove it"
+    p = sub.add_parser("clean", help=text, description=text)
+    p.add_argument("repo", nargs="?", default=".", help="the repository (default: the current folder)")
+    p.add_argument("--all", action="store_true", help="also what may still wait for you: work that is in no other "
+                                                      "branch, and the reports of the last week")
+    p.add_argument("-y", "--yes", action="store_true", help="do not ask before removing")
     text = "write an example of a laststand.toml into the repository"
     sub.add_parser("init", help=text, description=text).add_argument("repo", nargs="?", default=".", help="where to")
     return ap
@@ -4233,7 +4404,7 @@ def main(argv=None) -> int:
                 if code == 2:  # the tests fail already
                     raise RuntimeError(found["stop"])
         except KeyboardInterrupt:  # before the first job; during one, execute() handles it
-            say("interrupted, no job was started")
+            say("interrupted, " + ("nothing was removed" if typed["cmd"] == "clean" else "no job was started"))
             code = 130
         except (RuntimeError, OSError) as e:
             say(f"error: {e}", sys.stderr)
@@ -4251,6 +4422,8 @@ def act(typed: dict, root: Path) -> tuple[int, dict]:
     if typed["cmd"] == "init":
         init(root)
         return 0, {}
+    if typed["cmd"] == "clean":
+        return clean(root, typed["all"], typed["yes"])
     args = settings(typed, root, agree if sys.stdin.isatty() and sys.stdout.isatty() else None)
     if args.cmd != "scan" and not args.budget:
         raise RuntimeError("how much may this cost? Say so with --budget, such as -b 2M or -b '$5', or with "
