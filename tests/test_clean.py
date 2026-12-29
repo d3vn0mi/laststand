@@ -878,7 +878,7 @@ def test_if_git_cannot_look_nobody_says_that_nothing_is_left(shop, calib, monkey
     laststand.start_over()
     if why == "not the user's":
         monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
-        monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")  # there, a server for tests can trust every folder
     elif why == "settings":
         write(shop, ".git/config", "[core\n")
     elif why == "no git":
