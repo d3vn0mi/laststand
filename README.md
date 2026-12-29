@@ -291,6 +291,9 @@ The plan and the question name who pays, because it may not be what you expect: 
 `ANTHROPIC_API_KEY` set, Claude Code bills that API account, and the plan that is about to expire stays
 untouched. `unset ANTHROPIC_API_KEY` to use your plan.
 
+No job reads your own settings of Claude Code. So a key, a cloud or a gateway that is only named there, with `env` or
+`apiKeyHelper`, neither pays nor sees any code. To use it, set the same in the environment.
+
 Without a command, laststand shows how much of your plan is used, when that resets, and what fits:
 
 ```text

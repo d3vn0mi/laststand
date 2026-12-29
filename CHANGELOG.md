@@ -8,6 +8,15 @@ settled.
 
 ## [Unreleased]
 
+### Fixed
+
+- The plan and the question name the payer that the jobs really have. laststand asked Claude Code in a way that also
+  counts the user's own settings, and no job reads those. So with Bedrock or a key named there (`env`, `apiKeyHelper`),
+  it said that this would pay, while the jobs went through your Claude plan, or failed if there was none. If nobody is
+  logged in without these settings, the run now says so and does not start.
+- An API account that is used because of an Anthropic profile, such as that of `ant auth login`, is called that. It was
+  "the account behind the token in your environment", and that it is billed per token went unsaid.
+
 ## [0.3.0] - 2026-12-29
 
 Runs leave branches and files behind. One command now finds those that you no longer need, and removes them once you
