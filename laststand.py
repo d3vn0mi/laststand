@@ -443,8 +443,10 @@ def indented(text: str) -> str:
 
 
 def many(n: int, what: str) -> str:
-    """12 jobs, but 1 job. 2 branches, but 1 branch."""
-    return f"{n:,} {what}{('es' if what.endswith('ch') else 's') * (n != 1)}"
+    """12 jobs, but 1 job. 2 branches, but 1 branch. 3 repositories, but 1 repository."""
+    if n != 1:
+        what = f"{what[:-1]}ies" if what.endswith("y") else f"{what}{'es' if what.endswith('ch') else 's'}"
+    return f"{n:,} {what}"
 
 
 def some(names: list) -> str:
@@ -2160,6 +2162,22 @@ def time_to_burn(windows: list) -> str:
         return ""
     minutes = min([120, *(m for m in left if m >= 15)])
     return f"{int(minutes)}m" if minutes < 120 else "2h"
+
+
+class Login:
+    """Who pays for the jobs, and what is left of that. Asked once, however many repositories there are."""
+
+    @functools.cached_property
+    def who(self) -> tuple[str, str]:
+        return preflight()
+
+    @functools.cached_property
+    def windows(self) -> tuple[list, bool]:
+        return usage(self.who[0])
+
+
+class NoStart(RuntimeError):
+    """Why no job can start, whatever the repository."""
 
 
 def status() -> dict:
@@ -4012,6 +4030,7 @@ def settings(typed: dict, root: Path, ask=None) -> argparse.Namespace:
         their = {option: value for option, value in their.items() if option not in asked}
     found: dict = dict.fromkeys(SETTINGS)
     counts: dict = {}  # setting -> where that stands which counts
+    without_them: dict = {}  # setting -> what would count if the repository did not say anything about it
     for table, place in ((read_settings("", built_in), ""), (read_settings("", MODES[mode]), ""), (mine, "mine"),
                          (their, "theirs"), (own_modes.get(mode, {}), "mode"), (said, "")):
         for option, value in table.items():
@@ -4020,6 +4039,9 @@ def settings(typed: dict, root: Path, ask=None) -> argparse.Namespace:
                 value = less(option, found[option], value)
                 if value == found[option]:
                     continue
+                without_them[option] = found[option]
+            else:
+                without_them.pop(option, None)
             found[option] = [*(found[option] or []), *value] if adds else value
             counts[option] = [*(counts.get(option, ()) if adds else ()), place]
     # The patterns of a repository begin at the folder that they stand in, as in a .gitignore, and those that somebody
@@ -4052,7 +4074,8 @@ def settings(typed: dict, root: Path, ask=None) -> argparse.Namespace:
                             *(f"[job.{name}]" for name in own["job"]
                               if waits or name not in theirs["job"] or name in BUILT_IN["job"])]))
     files = ", ".join(f"{file} ({', '.join(what)})" for file, what in listed if what)
-    rest = dict(task=[], write_task=[], yes=False, again=False, why=False, executor="claude")
+    rest = dict(task=[], write_task=[], yes=False, again=False, why=False, executor="claude",
+                commits_in_all=without_them.get("max-commits", found["max-commits"]))
     waits = f"{', '.join(waits)} of {their_file}" if waits else ""
     return argparse.Namespace(files=files, waits=waits, **rest | typed | {option.replace("-", "_"): value or []
                                                              if option in ADD_UP else value
@@ -4616,6 +4639,19 @@ def act(typed: dict, roots: list) -> tuple[int, dict]:
             plan.afterwards()
 
 
+REPLANNED = ("After each job the rest is planned again with the real spend: jobs can move, be skipped or change "
+             "model.\nA job that is not listed here never runs.")
+
+
+def idle(plans: list, capacity: float) -> list:
+    """What to say if there is not enough to do for all that these plans may spend together."""
+    used = sum(plan.used for plan in plans)
+    if plans[0].args.thrifty or not used or used >= 0.8 * capacity:
+        return []
+    return [f"only {used / capacity:.0%} of the budget has work to go to. Add jobs with --task / --write-task, "
+            f"{'raise --max-commits, ' if any(plan.full for plan in plans) else ''}or let --smart propose some"]
+
+
 def what_counts(typed: dict, root: Path, ask) -> argparse.Namespace:
     """settings(), with a budget if that is needed."""
     args = settings(typed, root, ask)
@@ -4629,8 +4665,11 @@ class Plan:
     """What there is to do here, and what a budget would buy of it. First all of it is found out, then it is shown: to
     people a line for each thing, in the order in which they need it, and to programs as a document."""
 
-    def __init__(self, args, root: Path):
+    def __init__(self, args, root: Path, login: Login | None = None):
         self.args, self.root, self.began, self.notes = args, root, time.time(), []
+        self.login, self.calib = login or Login(), Calibration()
+        self.takes, self.at_most = args.max_commits, f"a run makes at most {many(args.max_commits, 'commit')}"
+        self.alone = True  # or it is one of several
         self.nothing = ""  # why there is nothing to run
         self.record: dict = {}  # of the run, once it is over
         self.s = s = scan(root, args.exclude, args.focus)
@@ -4659,9 +4698,10 @@ class Plan:
         self.notes += find_targets(self.s, min(LIST_TIME, self.args.task_timeout),
                                    self.began + (self.args.deadline or math.inf), self.args.cmd == "run")
 
-    def show_notes(self) -> None:
+    def show_notes(self, but=()) -> None:
         for note in self.notes:
-            say(f"note: {note}")
+            if note not in but:
+                say(f"note: {note}")
 
     def show_files(self) -> None:
         """What else has decided about the jobs here."""
@@ -4681,7 +4721,7 @@ class Plan:
     def show_scan(self) -> dict:
         """All that could be done, whatever it costs."""
         self.find()
-        s, calib = self.s, Calibration()
+        s, calib = self.s, self.calib
         tasks = [(t, estimate_tokens(t, calib)) for t in build_tasks(s, past=self.past)]
         skipped = self.past.skipped  # known only now
         say(f"scan: {many(len(tasks), 'job')} could be done here, with about "
@@ -4715,9 +4755,9 @@ class Plan:
         try:
             extra_args()
         except ValueError as e:
-            raise RuntimeError(e) from None
+            raise NoStart(e) from None
         self.mock, self.models = args.executor == "mock", args.models
-        self.payer, self.problem = ("nobody, this is a mock run", "") if self.mock else preflight()
+        self.payer, self.problem = ("nobody, this is a mock run", "") if self.mock else self.login.who
         self.endless = not (args.thrifty or args.deadline or self.mock)
         self.windows, self.paid = [], False
         if args.cmd == "plan":
@@ -4726,9 +4766,9 @@ class Plan:
                 self.notes.append(self.problem)
             return
         if self.problem:
-            raise RuntimeError(self.problem)
+            raise NoStart(self.problem)
         if not (args.yes or somebody_is_here()):  # before --smart spends anything
-            raise RuntimeError("nobody is here to agree to what this costs. To run it without a question, add --yes")
+            raise NoStart("nobody is here to agree to what this costs. To run it without a question, add --yes")
         if args.yes and self.told and not self.mock:  # nobody reads the question that says all this
             problem, way = self.told, "Name the command with --test"
             if self.s.test:  # it will run what the jobs have written. Only somebody who knows that can agree to it
@@ -4738,7 +4778,7 @@ class Plan:
                                "nothing checks what the jobs change")
         if self.mock:
             return
-        self.windows, self.paid = usage(self.payer)
+        self.windows, self.paid = self.login.windows
         reached, problem = [w for w in self.windows if w.used >= 100], ""
         self.models = [m for m in args.models if not any(w.only_for(m) for w in reached)]
         if any(w.kind in SHARED for w in reached):
@@ -4752,16 +4792,15 @@ class Plan:
                 problem += ". Or spend little, on what is worth most: --mode conserve"
         if problem:
             say("\n".join([f"paid by: {self.payer}", *how_full(self.windows, self.paid, self.payer)]))
-            raise RuntimeError(problem)
+            raise NoStart(problem)
         if self.models != args.models:
             self.notes.append(f"without {', '.join(m for m in args.models if m not in self.models)}: that limit is "
                               "reached")
 
     def fill(self) -> None:
         """Find the jobs, and choose."""
-        s, args, budget, past = self.s, self.args, self.args.budget, self.past
+        s, args, budget, past, calib = self.s, self.args, self.args.budget, self.past, self.calib
         self.find()
-        self.calib = calib = Calibration()
         self.capacity, self.picks, self.standby = budget.left - budget.total * args.reserve, [], []
         per_kind, dropped = 5, 0
         while True:  # burn mode: widen the job pool until it can soak up the whole budget
@@ -4798,7 +4837,7 @@ class Plan:
             self.notes.append(smart_score(s, tasks, args.goal, budget, calib, args.smart_model, runner,
                                           allow_write=s.is_git, live=live))
             if live.over and args.cmd == "run":
-                raise RuntimeError(f"{live.over}. No job was started")
+                raise NoStart(f"{live.over}. No job was started")
         elif args.goal and all(goal_affinity(args.goal, t.kind) == 1.0 for t in tasks):
             self.notes.append("goal matched no kind of job; values are generic. Try --smart")
         price(tasks, args.goal, budget, self.models, calib, past=past)
@@ -4825,16 +4864,10 @@ class Plan:
             if t.pinned and t.id not in listed:
                 needs = f", which needs about {budget.fmt(min(o.cost for o in t.options))}" if t.options else ""
                 self.notes.append(f"no room for this job of yours{needs}: {t.title}")
-        chosen = {t.id for t, _ in self.picks}
-        full = sum(t.write for t, _ in self.picks) >= args.max_commits and any(
-            t.write and not t.pinned and t.id not in chosen for t in self.tasks)
-        if full:
-            self.notes.append(f"a run makes at most {many(args.max_commits, 'commit')}, because somebody has to review "
-                              "them. --max-commits changes that")
-        if not args.thrifty and self.picks and self.used < 0.8 * self.capacity:
-            self.notes.append(f"only {self.used / self.capacity:.0%} of the budget has work to go to. Add jobs with "
-                              f"--task / --write-task, {'raise --max-commits, ' if full else ''}or let --smart "
-                              "propose some")
+        if self.full:
+            self.notes.append(f"{self.at_most}, because somebody has to review them. --max-commits changes that")
+        if self.alone:
+            self.notes += idle([self], self.capacity)
         for w in self.windows:
             if w.kind in SHARED and not args.thrifty and w.resets < self.began + args.deadline:
                 self.notes.append(f"{w.name}: that resets before the deadline. What runs after it uses up the next "
@@ -4843,6 +4876,13 @@ class Plan:
     @property
     def used(self) -> float:
         return sum(o.cost for _, o in self.picks)
+
+    @property
+    def full(self) -> bool:
+        """Whether there would be more to edit if a run could make more commits."""
+        chosen = {t.id for t, _ in self.picks}
+        return sum(t.write for t, _ in self.picks) >= self.args.max_commits and any(
+            t.write and not t.pinned and t.id not in chosen for t in self.tasks)
 
     @property
     def seconds(self) -> float:
@@ -4855,27 +4895,43 @@ class Plan:
         return any(t.write for t, _ in self.picks + self.standby)
 
     def show(self) -> None:
-        args, budget, listed = self.args, self.args.budget, {t.id for t, _ in self.picks + self.standby}
         if not self.tasks:
             self.show_notes()
-        say("plan: " + (self.nothing or
-                        f"{len(self.picks)} of {len(self.tasks)} jobs, for {budget.fmt(self.used)} of the "
-                        f"{budget.fmt(self.capacity)} that it may spend ({self.used / self.capacity:.0%}), in about "
-                        f"{span(self.seconds)}"
-                        f"{f' with up to {args.jobs} at a time' if args.jobs > 1 else ', one at a time'}"))
+        say(f"plan: {self.nothing or self.headline()}")
         if not self.tasks:
             return
+        self.show_terms(self.args.budget)
+        self.show_files()
+        self.show_counting()
+        say()
+        self.show_jobs()
+        self.show_notes()
+
+    def headline(self) -> str:
+        budget, jobs = self.args.budget, self.args.jobs
+        return (f"{len(self.picks)} of {len(self.tasks)} jobs, for {budget.fmt(self.used)} of the "
+                f"{budget.fmt(self.capacity)} that it may spend ({self.used / self.capacity:.0%}), in about "
+                f"{span(self.seconds)}{f' with up to {jobs} at a time' if jobs > 1 else ', one at a time'}")
+
+    def show_terms(self, budget: Budget) -> None:
+        """What a run may cost, what it is for, and who pays."""
+        args = self.args
         say(f"budget: {budget.fmt(budget.total)}{f', {args.reserve:.0%} of it in reserve' if args.reserve else ''}, "
             f"mode {args.mode}{f', done in {span(args.deadline)} at most' if args.deadline else ''}")
         if args.goal:
             say(f"goal: {one_line(args.goal)}")
         full = how_full(self.windows, self.paid, self.payer) if args.cmd == "run" and not self.mock else []
         say("\n".join([f"paid by: {self.payer or 'nobody yet: ' + self.problem}", *full]))
-        self.show_files()
-        if budget.counting(self.models):
-            say(budget.counting(self.models))
+
+    def show_counting(self) -> None:
+        """How to read the numbers."""
+        if counting := self.args.budget.counting(self.models):
+            say(counting)
         say(ESTIMATES + ("; a Claude plan is not billed per token" if self.payer.startswith("your Claude ") else ""))
-        say()
+
+    def show_jobs(self) -> None:
+        """What would run here, and what tests it."""
+        args, budget, listed = self.args, self.args.budget, {t.id for t, _ in self.picks + self.standby}
 
         def show_job(start: str, t: Task, o: Option) -> None:
             say(start + in_words(t, o, budget))
@@ -4892,9 +4948,8 @@ class Plan:
         if left_out := [t.title for t in self.tasks if t.id not in listed and not t.pinned]:
             say("left out: " + "; ".join(left_out[:6])
                 + (f"; and {len(left_out) - 6} more" if len(left_out) > 6 else ""))
-        if self.picks:
-            say("After each job the rest is planned again with the real spend: jobs can move, be skipped or change "
-                "model.\nA job that is not listed here never runs.")
+        if self.picks and self.alone:
+            say(REPLANNED)
         for t in self.tasks:
             if t.proposed_by:  # nobody has read this prompt yet: show all of it before it can be approved
                 say(f"\nproposed by {t.proposed_by}, a job that {'edits' if t.write else 'reads'}: {t.title}")
@@ -4905,7 +4960,6 @@ class Plan:
         elif self.edits:
             say(f"tests: none{self.by}" + ("\n" if self.by else ". ")
                 + "Nothing checks what the jobs change, unless you name a command with --test")
-        self.show_notes()
 
     def document(self) -> dict:
         """The plan for a program."""
@@ -4966,14 +5020,19 @@ class Plan:
 
 
 class Several:
-    """What a call does that is about several repositories. Each has a plan of its own, as if it was the only one. What
-    is wrong with one of them only leaves out that one."""
+    """A call that is about several repositories. Each has a plan of its own, as if it was the only one. The budget, the
+    limit of commits and the time are for all of them together. They get their turns one after the other, the smallest
+    first, and each may have what is left, divided by how many are still to come. So what one does not need goes on to
+    those after it, and the big ones, which have the most to do, get most of that. What is wrong with one repository
+    only leaves out that one."""
 
     def __init__(self, typed: dict, roots: list, ask, locks: contextlib.ExitStack):
         """`locks` keeps other runs out of these repositories until all is over."""
         self.plans: list = []
         self.without: dict = {}  # repository -> why it is left out
-        places: dict = {}
+        self.nothing = ""  # why there is nothing to run anywhere
+        self.notes: list = []  # what is about all of them
+        login, places = Login(), {}
         for root in roots:
             name = as_typed(root)
             try:
@@ -4982,43 +5041,145 @@ class Several:
                 args = what_counts(typed, root, ask and (lambda text, name=name: ask(f"repository: {name}\n\n{text}")))
                 if args.cmd == "run":
                     locks.enter_context(run_lock(root))
-                plan = Plan(args, root)
+                plan = Plan(args, root, login)
                 if not plan.s.is_git:
                     raise RuntimeError("it is not a git repository with at least one commit")
                 self.plans.append(plan)
             except (RuntimeError, OSError) as e:
                 self.without[root] = str(e)
+        self.some_are_left()
+        self.args = self.plans[0].args  # what follows is the same for all: no repository can say anything about it
+        self.budget = self.args.budget and replace(self.args.budget)  # spent: by all of them
+        for plan in self.plans:
+            plan.calib, plan.alone = self.plans[0].calib, False  # what is measured in one counts in the others
+
+    def some_are_left(self) -> None:
+        """Or there is no use in going on. What is wrong with the call itself is wrong everywhere: it is said once."""
         if not self.plans:
-            said = list(dict.fromkeys(self.without.values()))  # what is wrong with the call itself is wrong everywhere
+            said = list(dict.fromkeys(self.without.values()))
             raise RuntimeError(said[0] if len(said) == 1 else "\n".join([
                 "none of these repositories can be used", *self.left_out()]))
 
     def left_out(self) -> list:
         return [f"without {as_typed(root)}: {why}" for root, why in self.without.items()]
 
-    def in_turn(self):
-        """The plans, one after the other, each with the tables of its repository."""
-        for number, plan in enumerate(self.plans, 1):
+    def each(self, step) -> None:
+        """Do this with each plan, with the tables of its repository."""
+        for plan in list(self.plans):
             put_back(plan.tables)
-            yield plan, f"repository {number} of {len(self.plans)}: {as_typed(plan.root)}"
+            why = ""
+            try:
+                step(plan)
+            except NoStart:
+                raise
+            except (RuntimeError, OSError) as e:
+                why = str(e)
+            if why := why or plan.nothing:
+                self.plans.remove(plan)
+                self.without[plan.root] = why
+
+    def name(self, plan: Plan) -> str:
+        return f"repository {self.plans.index(plan) + 1} of {len(self.plans)}: {as_typed(plan.root)}"
 
     def do(self) -> tuple[int, dict]:
         """Returns the exit code, and what there is to know about it, for a program."""
-        if self.plans[0].args.cmd != "scan":
-            raise RuntimeError("only `scan` can take several repositories so far")
-        documents = []
-        for plan, name in self.in_turn():
-            say(("\n" if documents else "") + name)
-            documents.append(plan.show_scan())
-        if self.without:
-            say()
-        for line in self.left_out():
-            say(f"note: {line}")
-        return 0, self.document(documents)
+        if self.args.cmd == "scan":
+            return 0, self.show_scans()
+        self.each(Plan.check)
+        self.some_are_left()
+        self.plans.sort(key=lambda plan: plan.s.tokens)
+        self.each(self.fill)
+        self.show()
+        if self.args.cmd == "plan":
+            return 0 if self.plans else 1, self.document()
+        raise RuntimeError("only `scan` and `plan` can take several repositories so far")
 
-    def document(self, repositories: list, **more) -> dict:
-        return dict(version=VERSION, repositories=repositories, **more,
-                    left_out=[dict(repo=str(root), why=why) for root, why in self.without.items()])
+    def show_scans(self) -> dict:
+        documents = []
+        for plan in self.plans:
+            put_back(plan.tables)
+            say(("\n" if documents else "") + self.name(plan))
+            documents.append(plan.show_scan())
+        self.show_notes()
+        return self.with_those_left_out(repositories=documents)
+
+    def show_notes(self) -> None:
+        if self.notes or self.without:
+            say()
+        for note in self.notes + self.left_out():
+            say(f"note: {note}")
+
+    def with_those_left_out(self, **found) -> dict:
+        return dict(version=VERSION, **found, left_out=[dict(repo=str(root), why=why)
+                                                        for root, why in self.without.items()])
+
+    @property
+    def capacity(self) -> float:
+        """What all of them may still spend."""
+        return self.budget.left - self.budget.total * self.args.reserve
+
+    @property
+    def used(self) -> float:
+        return sum(plan.used for plan in self.plans)
+
+    def share(self, plan: Plan, later: list, money: float, commits: int) -> None:
+        """Give this repository its part of what is left for all. The `later` ones are still to come."""
+        args, budget, still = plan.args, plan.args.budget, len(later) + 1
+        budget.total = (max(0.0, money) / still + budget.spent) / (1 - args.reserve)  # see Plan.fill()
+        # Some repositories say themselves how many commits they take. More than that would be lost on them.
+        part = max(commits // still, commits - sum(other.takes for other in later), 0)
+        args.max_commits = min(plan.takes, part)
+        if part < plan.takes:
+            plan.at_most = f"a run makes at most {many(args.commits_in_all, 'commit')}, {part} of them here"
+
+    def fill(self, plan: Plan) -> None:
+        """Find the jobs for this one, and choose."""
+        turn = self.plans.index(plan)
+        before, later = self.plans[:turn], self.plans[turn + 1:]
+        self.share(plan, later, self.capacity - sum(other.used for other in before),
+                   self.args.commits_in_all - sum(t.write for other in before for t, _ in other.picks))
+        try:
+            plan.fill()
+        finally:
+            self.budget.spent += plan.args.budget.spent  # by --smart
+
+    def show(self) -> None:
+        """All plans: first what goes for all of them, then a part for each, and in the end what is left to say."""
+        if not self.plans:
+            self.nothing = "nothing to do in any of these repositories"
+            say(f"plan: {self.nothing}")
+            return self.show_notes()
+        plans, first = self.plans, self.plans[0]
+        jobs = sum(len(plan.picks) for plan in plans)
+        say(f"plan: {many(jobs, 'job')} in {many(len(plans), 'repository')}, for {self.budget.fmt(self.used)} of the "
+            f"{self.budget.fmt(self.capacity)} that it may spend ({self.used / self.capacity:.0%}), one repository "
+            f"after the other, in about {span(sum(plan.seconds for plan in plans))}")
+        first.show_terms(self.budget)
+        first.show_counting()
+        self.notes += [note for note in first.notes if len(plans) > 1 and all(note in plan.notes for plan in plans)]
+        for plan in plans:
+            say(f"\n{self.name(plan)}\nplan: {plan.headline()}")
+            plan.show_files()
+            say()
+            plan.show_jobs()
+            plan.show_notes(self.notes)
+        self.notes += idle(plans, self.capacity)
+        self.show_notes()
+        say(f"\n{REPLANNED} What one repository leaves over goes to those after it.")
+
+    def document(self) -> dict:
+        """All plans, for a program."""
+        documents = []
+        for plan in self.plans:
+            put_back(plan.tables)
+            documents.append(plan.document())
+        args, budget = self.args, self.budget
+        return self.with_those_left_out(
+            repositories=documents, mode=args.mode, goal=args.goal, unit=budget.unit, budget=budget.total,
+            reserve=args.reserve, may_spend=round(self.capacity, 4), planned=round(self.used, 4),
+            deadline=args.deadline, seconds=sum(document["seconds"] for document in documents),
+            paid_by=self.plans[0].payer if self.plans else "",
+            problem=self.nothing or self.plans[0].problem, notes=self.notes)
 
 
 def command(plan: Plan) -> tuple[int, dict]:
