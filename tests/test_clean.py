@@ -115,6 +115,14 @@ def take(root, branch, how):
         sh(root, "switch", "-q", "-c", "mine", branch)
         sh(root, "rebase", "-q", "main")
         sh(root, "switch", "-q", "main")
+    elif how == "brought up to date":  # as a button for pull requests does it, then squashed
+        sh(root, "switch", "-q", branch)
+        sh(root, "merge", "-q", "--no-edit", "main")
+        sh(root, "switch", "-q", "main")
+        write(root, "notes.md", "later\n")
+        commit(root, "later")
+        sh(root, "merge", "-q", "--squash", branch)
+        sh(root, "commit", "-q", "-m", "all of it")
     elif how == "on a server":  # somebody has merged it there, and the user has only fetched that
         sh(root, "update-ref", "refs/remotes/origin/main", branch)
     elif how == "corrected":
@@ -126,10 +134,8 @@ def take(root, branch, how):
         sh(root, "commit", "-q", "-m", "all of it, corrected")
 
 
-WAYS = ["fast-forward", "merge", "squash", "cherry-pick", "rebase", "on a server"]
-
-
-@pytest.mark.parametrize("how", WAYS)
+@pytest.mark.parametrize("how", ["fast-forward", "merge", "squash", "cherry-pick", "rebase", "brought up to date",
+                                 "on a server"])
 def test_what_was_taken_over_can_go(shop, calib, monkeypatch, capsys, how):
     r = do(shop, calib, monkeypatch, "bughunt")
     take(shop, r["branch"], how)
@@ -233,6 +239,23 @@ def test_work_that_was_taken_over_in_part_stays(shop, calib, monkeypatch, capsys
     before = left(shop)
     code, out, _ = clean(capsys, shop, "-y")
     assert code == 0 and out[0] == "clean: nothing can go" and left(shop) == before
+
+
+@pytest.mark.parametrize("taken", [False, True])
+def test_a_file_that_can_be_started_now_is_a_change_too(shop, calib, monkeypatch, capsys, taken):
+    """Its content is the same as before. The user has changed that as well, and has taken it back."""
+    if not laststand.fcntl:
+        pytest.skip("Windows does not know such files")
+    write(shop, "go.sh", "echo\n")
+    commit(shop)
+    r = do(shop, calib, monkeypatch, "docs", work=lambda folder, *_: (folder / "go.sh").chmod(0o755))
+    for text in "echo hello\n", "echo\n":
+        write(shop, "go.sh", text)
+        if taken:
+            (shop / "go.sh").chmod(0o755)
+        commit(shop)
+    assert left(shop)[0] == [r["branch"]] and clean(capsys, shop, "-y")[0] == 0
+    assert left(shop)[0] == [r["branch"]] * (not taken)
 
 
 def test_work_that_the_user_has_corrected_first_can_go(shop, calib, monkeypatch, capsys):
@@ -425,15 +448,27 @@ def test_while_a_run_is_going_on_nothing_goes(shop, calib, monkeypatch, capsys, 
     assert clean(capsys, shop)[0] == 1 and len(asked) == 1
 
 
-def test_whoever_interrupts_it_later_keeps_the_rest(shop, calib, monkeypatch, capsys):
-    """No run is ever left half removed: with its files, but without its branch, for example."""
-    first, second = do(shop, calib, monkeypatch, "bughunt"), better_readme(shop, calib, monkeypatch)
+@pytest.fixture
+def impatient(monkeypatch):
+    """Somebody presses Ctrl-C as soon as the first file goes."""
     unlink = laststand.Path.unlink
 
-    def impatient(self, *args, **kwargs):
+    def interrupted(self, *args, **kwargs):
         signal.raise_signal(signal.SIGINT)
         unlink(self, *args, **kwargs)
-    monkeypatch.setattr(laststand.Path, "unlink", impatient)
+    return lambda: monkeypatch.setattr(laststand.Path, "unlink", interrupted)
+
+
+def test_whoever_interrupts_it_when_all_is_gone_is_too_late(shop, calib, monkeypatch, capsys, impatient):
+    do(shop, calib, monkeypatch, "bughunt")
+    impatient()
+    assert clean(capsys, shop, "-y", "--all")[0] == 0 and left(shop) == ([], [])
+
+
+def test_whoever_interrupts_it_later_keeps_the_rest(shop, calib, monkeypatch, capsys, impatient):
+    """No run is ever left half removed: with its files, but without its branch, for example."""
+    first, second = do(shop, calib, monkeypatch, "bughunt"), better_readme(shop, calib, monkeypatch)
+    impatient()
     code, out, _ = clean(capsys, shop, "-y", "--all")
     assert code == 130 and out[-3:] == [
         "removed: 1 branch and 4 files",
@@ -443,8 +478,11 @@ def test_whoever_interrupts_it_later_keeps_the_rest(shop, calib, monkeypatch, ca
     assert branches == [second["branch"]] and len(files) == 2 and all(second["stamp"] in name for name in files)
 
 
-@pytest.mark.parametrize("question", ["for-each-ref", "worktree", "rev-list", "merge-base", "log"])
-def test_if_git_does_not_answer_nothing_goes(shop, calib, monkeypatch, capsys, question):
+@pytest.mark.parametrize("question, code", [("for-each-ref", 2), ("worktree", 2), ("rev-list", 2), ("merge-base", 0),
+                                            ("diff-tree", 0), ("log", 0)])
+def test_if_git_does_not_answer_nothing_goes(shop, calib, monkeypatch, capsys, question, code):
+    """In some copies of a repository, git does not have all that it needs to compare files. That goes for one branch,
+    and the others can still go."""
     take(shop, do(shop, calib, monkeypatch, "bughunt")["branch"], "squash")
     before, real = left(shop), laststand._git
 
@@ -453,10 +491,10 @@ def test_if_git_does_not_answer_nothing_goes(shop, calib, monkeypatch, capsys, q
             return subprocess.CompletedProcess(args, 128, "", "fatal: no such thing")
         return real(root, *args, **kwargs)
     monkeypatch.setattr(laststand, "_git", fails)
-    code, out, err = clean(capsys, shop, "-y")
-    assert left(shop) == before and (code, out[-1:], err) in [
-        (2, [], f"error: git {question} failed: fatal: no such thing\n"),
-        (0, ["note: --all would remove this as well"], "")]
+    ended, out, err = clean(capsys, shop, "-y")
+    assert left(shop) == before and (ended, out[-1:], err) == (
+        (2, [], f"error: git {question} failed: fatal: no such thing\n") if code else
+        (0, ["note: --all would remove this as well"], ""))
 
 
 # ------------------------------------------------------------ what is not from a run
@@ -487,7 +525,8 @@ def test_nothing_else_goes(shop, calib, monkeypatch, capsys):
 def test_a_link_leads_nowhere(shop, calib, monkeypatch, capsys, tmp_path):
     """Neither one in the place of a file, nor one among those that a job has made and git does not take."""
     r = reads(shop, calib, monkeypatch)
-    write(tmp_path, "mine/precious.txt")
+    for name in "precious.txt", "another.txt":
+        write(tmp_path, f"mine/{name}")
     out = laststand.state_dir(shop) / "out"
     write(out, f"{r['stamp']}-todo-1234567/build/a.txt")
     write(out, f"{r['stamp']}-todo-1234567/build/b.txt")
@@ -523,3 +562,75 @@ def test_all_that_a_run_can_leave_goes(repo, calib, monkeypatch, capsys):
     assert code == 0 and out[1].startswith("remove: 7 files (2 patches) of run ") and out[-1] == "removed: 7 files"
     assert sorted(f.relative_to(state).as_posix() for f in state.rglob("*") if not f.is_dir()) == [
         "lock", f"run-{records(repo)[0]['stamp']}.json"]
+
+
+# ------------------------------------------------------------ where it works, and how it sounds
+
+def test_what_a_killed_run_was_working_on_is_for_the_next_run(shop, calib, monkeypatch, capsys):
+    reads(shop, calib, monkeypatch)
+    note = "note: the working copies of an earlier run stay: the next one saves what is in them"
+    assert note not in clean(capsys, shop)[1]
+    test_memory.killed(shop, test_memory.half_done)
+    code, out, _ = clean(capsys, shop, "-y", "--all")
+    assert code == 0 and note in out and left(shop)[1] == [
+        f"work/1/{name}" for name in sorted(sh(shop, "ls-files").splitlines() + [".git", "notes.log", "src/new.py"])]
+    assert clean(capsys, shop, "-y", "--all")[:2] == (0, ["clean: earlier runs have left nothing here", note])
+    _, _, kept = test_memory.next_run(shop, calib, monkeypatch)
+    assert "S-left-1.patch" in kept
+
+
+@pytest.mark.parametrize("where", ["a folder in it", "another checkout"])
+def test_it_is_about_the_whole_repository(shop, calib, monkeypatch, capsys, tmp_path, where):
+    r = do(shop, calib, monkeypatch, "bughunt")
+    take(shop, r["branch"], "merge")
+    place = shop / "src"
+    if where == "another checkout":
+        place = tmp_path / "other"
+        sh(shop, "worktree", "add", "-q", "--detach", place)
+    assert clean(capsys, place, "-y")[1][-1] == "removed: 1 branch and 4 files" and left(shop) == ([], [])
+
+
+def test_without_git_there_are_only_reports(plain, calib, monkeypatch, capsys, clock):
+    clock.days = 8
+    reads(plain, calib, monkeypatch)
+    code, out, _ = clean(capsys, plain, "-y")
+    assert code == 0 and out[-1] == "removed: 2 files"
+
+
+def test_a_run_that_only_pretended_leaves_no_more_than_a_report(repo, monkeypatch, capsys):
+    assert laststand.main(["run", str(repo), "-b", "1M", "--executor", "mock", "-y"]) == 0
+    _, out, _ = clean(capsys, repo, "--all", "-y")
+    assert re.fullmatch(r"remove: \d+ files? of run \S+: it has made no commits, and nobody can tell .*", out[1])
+    assert left(repo) == ([], [])
+
+
+def test_each_line_makes_sense_by_itself(shop, calib, monkeypatch, capsys):
+    """The first word says what it is about. There are no columns, and a branch or a run is always named."""
+    waits = do(shop, calib, monkeypatch, "bughunt")
+    write(shop, "notes.md")
+    commit(shop)
+    taken = better_readme(shop, calib, monkeypatch)
+    take(shop, taken["branch"], "merge")
+    reads(shop, calib, monkeypatch)
+    for options in [], ["--all"], ["-y"], ["-y", "--all"]:
+        _, out, err = clean(capsys, shop, *options)
+        for line in out + err.splitlines():
+            assert re.match(r"(clean|keep|remove|removed|note|error): \S", line) and "  " not in line
+            assert line.count("laststand/2") + line.count(" run 2") == line.startswith(("keep", "remove:")) or \
+                "git branch" in line
+    assert left(shop) == ([], []) and records(shop)[0]["branch"] == waits["branch"]
+
+
+def test_as_a_program(shop, calib, monkeypatch):
+    """Whoever starts it with cron, for example, has to say --yes."""
+    r = do(shop, calib, monkeypatch, "bughunt")
+    take(shop, r["branch"], "squash")
+    before = left(shop)
+
+    def start(*options):
+        done = subprocess.run([sys.executable, laststand.__file__, "clean", *options], cwd=shop, encoding="utf-8",
+                              stdin=subprocess.DEVNULL, capture_output=True)
+        return done.returncode, done.stdout.splitlines()[-1], done.stderr
+    code, last, err = start()
+    assert code == 2 and last.startswith(f"remove: {r['branch']}") and "--yes" in err and left(shop) == before
+    assert start("--yes") == (0, "removed: 1 branch and 4 files", "") and left(shop) == ([], [])

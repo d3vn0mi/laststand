@@ -4100,6 +4100,7 @@ WHEN = r"(\d{8}-\d{6})"
 RUN_BRANCH = re.compile(rf"refs/(?:heads|remotes/.+)/(laststand[/-]{WHEN}(?:-\d+)*)")
 RUN_REPORT = re.compile(rf"report-{WHEN}(?:-\d+)?\.md(?:\.new)?")
 RUN_OUTPUT = re.compile(rf"{WHEN}-.+")
+AS_LEFT = re.compile(r":\d+ (\d+) [0-9a-f]+ ([0-9a-f]+) \w\0([^\0]+)")  # like ONE_FILE, and whether it can be started
 UNREAD = 7 * 86_400  # so many seconds a report stays that nobody may have read yet
 
 
@@ -4153,7 +4154,7 @@ class Rest:
                 return [f"run {self.stamp} stays: {name} has changed in the meantime"]
             p = _git(root, "branch", "-D", "--", name)  # not if somebody has checked it out by now
             if p.returncode:
-                return [f"run {self.stamp} stays: {one_line(p.stderr)}"]
+                return [f"run {self.stamp} stays: {p.stderr}"]
             del self.branches[name]
         said = []
         for path in list(self.files):
@@ -4164,7 +4165,7 @@ class Rest:
                     path.unlink(missing_ok=True)
                 del self.files[path]
             except (OSError, RecursionError) as e:
-                said.append(f"{path} stays: {one_line(getattr(e, 'strerror', '') or str(e))}")
+                said.append(f"{path} stays: {getattr(e, 'strerror', '') or e}")
         return said
 
 
@@ -4188,16 +4189,17 @@ def commits_of(state: Path, stamp: str) -> set | None:
 
 
 def not_taken_over(root, end: str) -> set:
-    """The commits up to this one that are in no branch but those of laststand. There are none either if such a branch
-    has had every file just as this commit leaves it: a commit that was squashed, rebased or cherry-picked has another
-    name, but it leaves the same files."""
+    """The commits up to this one that are only in branches of laststand. None if the others have had every file that
+    they change just as this one leaves it: a commit that was squashed, rebased or cherry-picked has another name, but
+    it leaves the same files."""
     listed = git(root, "rev-list", "--boundary", end, "--not", *THEIRS, "--", check=True).split()
     edges = [name[1:] for name in listed if name.startswith("-")]
-    how = ("--raw", "-z", "--no-abbrev", "--no-renames")
+    raw = ("--raw", "-z", "--no-abbrev", "--no-renames")
+    # If git cannot tell any of this, it says nothing. Then they count as not taken over.
     if edges and (start := git(root, "merge-base", "--octopus", *edges)):
-        left = set(ONE_FILE.findall(git(root, "diff-tree", "-r", *how, start, end, "--", check=True)))
-        log = git(root, "-c", "diff.relative=false", "log", *how, "--format=", *THEIRS, f"^{start}", "--", check=True)
-        if left and left <= set(ONE_FILE.findall(log)):
+        left = set(AS_LEFT.findall(git(root, "diff-tree", "-r", *raw, start, end, "--")))
+        log = git(root, "-c", "diff.relative=false", "log", *raw, "--format=", *THEIRS, f"^{start}", "--")
+        if left and left <= set(AS_LEFT.findall(log)):
             return set()
     return {name for name in listed if not name.startswith("-")}
 
@@ -4233,7 +4235,8 @@ def left_here(root: Path, state: Path) -> list:
     for folder, pattern in (state, RUN_REPORT), (state / "out", RUN_OUTPUT):
         for path in folder.glob("*"):
             if (m := pattern.fullmatch(path.name)) and (rest := of(m[1])):
-                rest.files[path] = max(1, sum(len(files) for _, _, files in os.walk(path)))
+                inside = () if path.is_symlink() else os.walk(path)
+                rest.files[path] = max(1, sum(len(files) for _, _, files in inside))
     rests = [rest for _, rest in sorted(found.items()) if rest.branches or rest.files]
     for rest in rests:
         rest.judge(state, root, used)
@@ -4245,23 +4248,22 @@ def clean(root: Path, everything: bool, sure: bool) -> tuple[int, dict]:
     state = state_dir(root)
     with run_lock(root) if state.is_dir() else contextlib.nullcontext():
         rests = left_here(root, state)
-        if not rests:
-            say("clean: earlier runs have left nothing here")
-            return 0, {}
         go = [rest for rest in rests if rest.goes or rest.goes is None and everything]
-        branches, files = size(go)
-        total = amount(branches, files)
-        say(f"clean: {total or 'nothing'} can go")
         stay = [rest for rest in rests if rest not in go]
+        total = amount(*size(go))
+        say(f"clean: {total or 'nothing'} can go" if rests else "clean: earlier runs have left nothing here")
         for rest in stay:
             say(f"keep: {rest}: {rest.why}")
         if more := sum(rest.goes is None for rest in stay):
             which = f"{more} of these" if more < len(stay) else "this" if more == 1 else "these"
             say(f"note: --all would remove {which} as well")
+        if copies_in(state / "work"):
+            say("note: the working copies of an earlier run stay: the next one saves what is in them")
         for rest in go:
             say(f"remove: {rest}: {rest.why}")
         if not go:
             return 0, {}
+        # Commits can also be on a server, under a tag, or in a branch that stays.
         lost = {name: end for rest in go for name, end in rest.open.items()}
         others = [f"--exclude={name}" for rest in go for name in rest.branches] + ["--branches", "--tags", "--remotes"]
         count = int(git(root, "rev-list", "--count", *lost.values(), "--not", *others, "--", check=True)) if lost else 0
@@ -4273,24 +4275,28 @@ def clean(root: Path, everything: bool, sure: bool) -> tuple[int, dict]:
             only = f", and with them the only copy of {many(count, 'commit')}" if count else ""
             if not confirm(f"\nRemove {total}{only}? [y/N] "):
                 return 1, {}
-        note_signals()  # none can hit any more in the middle of a run
-        stays = []
-        for rest in go:
-            if not HURRY:
-                stays += rest.remove(root)
-        now = size(go)
-        if gone := amount(branches - now[0], files - now[1]):
-            say(f"removed: {gone}")
-        still_here = {name for rest in go for name in rest.branches}
-        for name, end in lost.items():
-            if count and name not in still_here:
-                say(f"note: to bring it back, as long as git still has it: git branch {name} {end[:12]}")
-        for why in stays:
-            say(f"note: {why}")
-        if HURRY:
-            say("interrupted, the rest stays")
-            return 130, {}
-        return (2, {"stop": "not all of it could be removed"}) if stays else (0, {})
+        return remove(root, go, lost if count else {})
+
+
+def remove(root: Path, go: list, lost: dict) -> tuple[int, dict]:
+    """Remove what is left of these runs, one after the other. `lost` has the branches whose commits nobody else has."""
+    note_signals()  # from now on, none can hit in the middle of a run
+    before, stays = size(go), []
+    for rest in go:
+        if not HURRY:
+            stays += rest.remove(root)
+    now = size(go)
+    if gone := amount(before[0] - now[0], before[1] - now[1]):
+        say(f"removed: {gone}")
+    for name, end in lost.items():
+        if not any(name in rest.branches for rest in go):
+            say(f"note: to bring it back, as long as git still has it: git branch {name} {end[:12]}")
+    for why in stays:
+        say(f"note: {one_line(why)}")
+    if HURRY and any(now):
+        say("interrupted, the rest stays")
+        return 130, {}
+    return (2, {"stop": "not all of it could be removed"}) if stays else (0, {})
 
 
 # ----------------------------------------------------------------- command line
