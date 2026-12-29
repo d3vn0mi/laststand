@@ -30,12 +30,13 @@ KEY_LOGIN = {"loggedIn": True, "authMethod": "api_key", "apiProvider": "firstPar
              "apiKeySource": "ANTHROPIC_API_KEY", **IDENTITY}
 
 
-def answer_auth(monkeypatch, auth, version="2.1.358 (Claude Code)", usage=""):
-    """A `claude` that only answers the three free questions; a job must never reach it."""
+def answer_auth(monkeypatch, auth, version="2.1.358 (Claude Code)", usage="", by_settings=None):
+    """A `claude` that only answers the free questions; a job must never reach it. `by_settings` is who is logged in for
+    a session that reads the user's own settings of Claude Code, if that is somebody else. A job reads none."""
     def cli(args, login, timeout=30):
-        out = {("--version",): version, ("auth", "status"): auth if isinstance(auth, str) else json.dumps(auth),
-               ("-p", "/usage"): usage}
-        return subprocess.CompletedProcess(args, 0, out[tuple(args[:2])], "")
+        out = {"--version": version, "--restricted auth status": auth, "auth status": by_settings or auth,
+               "-p /usage": usage}[" ".join(args[:2] if args[0] == "-p" else args)]
+        return subprocess.CompletedProcess(args, 0, out if isinstance(out, str) else json.dumps(out), "")
     monkeypatch.setattr(laststand, "claude_cli", cli)
 
 

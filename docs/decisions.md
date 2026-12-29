@@ -271,7 +271,9 @@ login, because that is what happens without any table.
 
 **The word of Claude Code counts, not that of laststand.** A script with the name `claude` can choose the folder by
 itself, and an API key in the environment comes before each folder. So laststand asks who would pay, and which folder
-that is, and compares.
+that is, and compares. That is before the first job. If a login ends later, Claude Code [goes
+on](https://code.claude.com/docs/en/authentication) with a sign-in for an API account, if one is saved. Those are in a
+folder of their own, which has a variable as well. So laststand sets both to the same folder, and then there is none.
 
 **Only plans have names.** What an API key spends is real money, and needs a budget of its own, in dollars. And credit
 that does not run out need not be used up.

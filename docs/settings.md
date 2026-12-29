@@ -194,8 +194,9 @@ of a client that you have named here never goes through your own plan.
 
 **Only for plans.** With `ANTHROPIC_API_KEY` set, Claude Code bills that API account, whatever folder it is given. The
 same goes for a token in the environment, and for Bedrock, Vertex and Foundry. For your normal login the question says
-so, and you decide. With a login from this table no job starts then, because nobody would expect that bill. This needs
-Claude Code 2.1.286 or later.
+so, and you decide. With a login from this table no job starts then, because nobody would expect that bill. And once
+such a login has ended, no other sign-in that Claude Code has saved takes its place, such as that of `ant auth login`.
+This needs Claude Code 2.1.286 or later.
 
 **No option turns this off**, not even `--no-config`: who may see your code is not a matter of convenience. And the
 `laststand.toml` of a repository cannot have such a table.

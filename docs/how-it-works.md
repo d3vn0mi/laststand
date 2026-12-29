@@ -414,7 +414,8 @@ Each has a branch, a report and a record of its own, as if you had started it th
 
 Every job is a new session of Claude Code, started with `--restricted --strict-mcp-config` and only the file
 tools it needs. No hooks, plugins, skills or MCP servers are loaded. That is safer, and cheaper: on a machine
-with many plugins a normal session start wrote 37,500 tokens to the cache, an isolated one 2,500.
+with many plugins a normal session start wrote 37,500 tokens to the cache, an isolated one 2,500. Your own settings of
+Claude Code do not count either. So laststand asks [who pays](../README.md#who-pays) with `--restricted` as well.
 
 Isolated sessions do not load `CLAUDE.md` either, so editing jobs are told to follow the repository's
 `CLAUDE.md`, `AGENTS.md` or `CONTRIBUTING.md`, whichever it has.

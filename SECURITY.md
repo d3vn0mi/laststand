@@ -69,7 +69,8 @@ credits you unless you prefer not to be named.
 - If you have [several logins](docs/settings.md#several-logins), your own `config.toml` says which one a repository goes
   through. No other one ever takes its place: the repository is left out if that one cannot pay, if it is not clear
   which one it is, or if Claude Code says that it uses another folder or an API account. laststand gives Claude Code the
-  name of the folder and reads nothing in there. It asks who is logged in once, before the first job.
+  name of the folder and reads nothing in there. It asks who is logged in once, before the first job. If that login ends
+  later, the jobs fail: the sign-ins for API accounts that Claude Code has saved in another folder are out of its reach.
 - For a goal, a command that runs the tests, and [jobs of its own](docs/jobs.md), it needs your yes. laststand shows
   you all of them in full, each line with a mark in front, and the commands last. What is longer than your window comes
   in parts. Your answer goes for exactly this text, in this folder, as long as the repository comes from the same

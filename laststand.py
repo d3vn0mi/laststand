@@ -2019,50 +2019,76 @@ def claude_cli(args: list, login: Login, timeout: float = 30) -> subprocess.Comp
 PER_TOKEN = "billed per token"  # what preflight() says about an account that has no limits which reset
 
 
+def logged_in(login: Login, *options: str) -> dict:
+    """What `claude auth status` says, or nothing if that is no usable answer. It also names the user and their
+    organization: never print it whole."""
+    try:
+        auth = json.loads(claude_cli([*options, "auth", "status"], login).stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+    return auth if isinstance(auth, dict) else {}
+
+
+def instead_of_a_login(auth: dict) -> tuple[str, str]:
+    """(what pays if no login does, how the plan and the question name that). All of this comes before a login, or
+    takes its place once that has ended."""
+    kind, source, unused = auth.get("authMethod"), auth.get("apiKeySource"), "Your Claude plan is not used"
+    if kind in ("api_key", "api_key_helper"):
+        return f"the key from {source}" if source else "an API key", (
+            f"an API account, {PER_TOKEN}{f' (key from {source})' if source else ''}. {unused}"
+            + "; to use it, unset the key" * (source == "ANTHROPIC_API_KEY"))
+    if kind == "third_party":
+        cloud = f"your {auth.get('apiProvider')} account"
+        return cloud, f"{cloud}, {PER_TOKEN}. {unused}"
+    if kind != "oauth_token":
+        return f"something that `claude` calls {kind}", f"unknown (`claude` calls it {kind})"
+    for name in "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN":  # a plan can be behind that
+        if os.environ.get(name):
+            return f"the token in {name}", f"the account behind the token in {name}"
+    return "an Anthropic profile", (f"an API account, {PER_TOKEN} (sign-in from an Anthropic profile). {unused}; to "
+                                    "use it, run `claude` and log in with /login")
+
+
 def preflight(login: Login) -> tuple[str, str]:
-    """(who pays for the jobs, why no job could start). Asks the CLI two free questions.
-    The answer also names the user and their organization: never print it whole."""
-    nobody, needed, table = "claude is not logged in: run `claude` once to log in", MIN_CLAUDE, ""
+    """(who pays for the jobs, why no job could start). Asks the CLI free questions."""
+    needed, table, unsure = MIN_CLAUDE, "", ("unknown (`claude auth status` gave no usable answer)", "")
     if login.name:
         needed, table = MIN_NAMED, f"[login.{login.name}]"
+        unsure = "", f"`claude auth status` gave no usable answer about {table}, so nobody knows who would pay"
         nobody = (f"nobody is logged in for {table}. To do so, run `claude` once with "
                   f"CLAUDE_CONFIG_DIR={login.folder}")
         if not login.folder.is_dir():  # `claude` would make it
             return "", nobody
     try:
         version = claude_cli(["--version"], login).stdout
-        auth = json.loads(claude_cli(["auth", "status"], login).stdout)
-        method, used = auth.get("authMethod"), auth.get("configDirectory")
     except FileNotFoundError as e:
         return "", str(e)
-    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
-        if login.name:
-            return "", f"`claude auth status` gave no usable answer about {table}, so nobody knows who would pay"
-        return "unknown (`claude auth status` gave no usable answer)", ""
+    except (OSError, subprocess.TimeoutExpired):
+        return unsure
     found = tuple(int(n) for n in re.findall(r"\d+", version)[:3])
     if found < needed:
         return "", (f"Claude Code {'.'.join(map(str, needed))} or later is needed{f' for {table}' if table else ''}, "
                     f"this is {'.'.join(map(str, found)) or 'unknown'}: run `claude update`")
-    if login.name and not (used and isinstance(used, str)):
-        return "", f"`claude` does not say which folder it uses, and it has to be that of {table}"
-    if login.name and not same_folder(Path(used), login.folder):  # a script of that name, or its settings, can do that
-        return "", f"`claude` uses {used} here, and not the folder of {table}"
+    auth = logged_in(login, "--restricted")  # as each job: none reads the settings that the user has for Claude Code
+    if not auth:
+        return unsure
+    if login.name:
+        used = auth.get("configDirectory")
+        if not (used and isinstance(used, str)):
+            return "", f"`claude` does not say which folder it uses, and it has to be that of {table}"
+        if not same_folder(Path(used), login.folder):  # a script of that name can do that
+            return "", f"`claude` uses {used} here, and not the folder of {table}"
+        if not auth.get("loggedIn"):
+            return "", nobody
     if not auth.get("loggedIn"):
-        return "", nobody
-    if method == "claude.ai":
+        return "", ("`claude` is only logged in by your own settings of it (`env` or `apiKeyHelper`), and no job reads "
+                    "those. Set the same in the environment of laststand" if logged_in(login).get("loggedIn") else
+                    "claude is not logged in: run `claude` once to log in")
+    if auth.get("authMethod") == "claude.ai":
         plan = f"your Claude {auth.get('subscriptionType') or ''} plan".replace("  ", " ")
         return plan + f" ({login.name})" * bool(login.name), ""
-    source, provider = auth.get("apiKeySource"), auth.get("apiProvider")
-    if login.name:  # whatever that is, it comes before the login, or stands in its place
-        instead = {"api_key": f"the key from {source}" if source else "an API key",
-                   "third_party": f"your {provider} account"}.get(method, "the token in your environment")
-        return "", f"{instead} would pay, and not a plan. [login.NAME] is only for plans"
-    if method == "api_key":
-        return (f"an API account, {PER_TOKEN} (key from {source or 'an API key'}). Your Claude plan is not used; "
-                f"to use it, unset the key"), ""
-    if method == "third_party":
-        return f"your {provider} account, {PER_TOKEN}. Your Claude plan is not used", ""
-    return "the account behind the token in your environment", ""
+    what, payer = instead_of_a_login(auth)
+    return ("", f"{what} would pay, and not a plan. [login.NAME] is only for plans") if login.name else (payer, "")
 
 
 def at_time(then: float, now: float) -> str:
@@ -2196,8 +2222,10 @@ class Login:
     repos: tuple = ()
 
     def environment(self) -> dict:
-        """The variables for a `claude` that is to use this login."""
-        return os.environ | ({"CLAUDE_CONFIG_DIR": str(self.folder)} if self.folder else {})
+        """The variables for a `claude` that is to use this login. Some sign-ins for API accounts are kept in a folder
+        of their own, and once a login has ended, Claude Code takes one of those. So that has to be the same folder."""
+        both = "CLAUDE_CONFIG_DIR", "ANTHROPIC_CONFIG_DIR"
+        return os.environ | (dict.fromkeys(both, str(self.folder)) if self.folder else {})
 
     @functools.cached_property
     def who(self) -> tuple[str, str]:
