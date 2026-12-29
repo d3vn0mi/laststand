@@ -70,6 +70,11 @@ def test_where_nothing_ever_ran_nothing_is_left(shop, capsys):
     assert not laststand.HOME.exists()  # nor does it leave anything itself
 
 
+def test_a_repository_can_be_quite_new(tmp_path, capsys):
+    sh(tmp_path, "init", "-q")
+    assert clean(capsys, tmp_path) == (0, ["clean: earlier runs have left nothing here"], "")
+
+
 def test_work_that_waits_for_review_stays(shop, calib, monkeypatch, capsys):
     r = do(shop, calib, monkeypatch, "bughunt")
     before = left(shop)
@@ -388,6 +393,32 @@ def test_a_new_version_of_a_submodule_counts_whatever_the_settings_say(shop, cal
     assert (code, left(shop)) == (0, before), out
 
 
+@pytest.mark.parametrize("name", ["refs/heads/review", "refs/remotes/origin/HEAD"])
+def test_a_second_name_for_a_branch_is_no_other_branch(shop, calib, monkeypatch, capsys, asked, name):
+    r = do(shop, calib, monkeypatch, "bughunt")
+    branch = f"refs/heads/{r['branch']}"
+    if name.startswith("refs/remotes"):  # a run's branch can be the default one of a server
+        sh(shop, "update-ref", branch := f"refs/remotes/origin/{r['branch']}", r["branch"])
+    sh(shop, "symbolic-ref", name, branch)
+    before = left(shop)
+    code, out, _ = clean(capsys, shop, "-y")
+    assert (code, left(shop)) == (0, before), out
+    sh(shop, "update-ref", "--no-deref", "-d", f"refs/remotes/origin/{r['branch']}")
+    asked[:] = ["n"]
+    clean(capsys, shop, "--all")
+    assert asked == ["\nRemove 1 branch and 4 files, and with that the only copy of 3 commits? [y/N] "]
+
+
+@pytest.mark.parametrize("name", ["pr/7", "pull/7/head", "merge-requests/7/head"])
+def test_a_pull_request_that_git_has_fetched_is_no_other_branch(shop, calib, monkeypatch, capsys, name):
+    """Nobody needs to have agreed to that."""
+    r = do(shop, calib, monkeypatch, "bughunt")
+    sh(shop, "update-ref", f"refs/remotes/origin/{name}", r["branch"])
+    before = left(shop)
+    code, out, _ = clean(capsys, shop, "-y")
+    assert (code, left(shop)) == (0, before), out
+
+
 def test_work_that_the_user_has_corrected_first_can_go(shop, calib, monkeypatch, capsys):
     r = do(shop, calib, monkeypatch, "bughunt")
     take(shop, r["branch"], "corrected")
@@ -653,6 +684,38 @@ def test_if_git_does_not_answer_nothing_goes(shop, calib, monkeypatch, capsys, q
     assert left(shop) == before and (ended, out[-1:], err) == (
         (2, [], f"error: git {question} failed: fatal: no such thing\n") if code else
         (0, ["note: --all would remove this as well"], ""))
+
+
+@pytest.mark.parametrize("why", ["not the user's", "settings", "no git", "a broken branch"])
+def test_if_git_cannot_look_nobody_says_that_nothing_is_left(shop, calib, monkeypatch, capsys, why):
+    """Without git, there are only the files. But here is a repository."""
+    r = do(shop, calib, monkeypatch, "bughunt")
+    files = [laststand.state_dir(shop) / name for name in left(shop)[1]]
+    laststand.start_over()
+    if why == "not the user's":
+        monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    elif why == "settings":
+        write(shop, ".git/config", "[core\n")
+    elif why == "no git":
+        monkeypatch.setattr(laststand, "find_tool", lambda name: None)
+    else:  # the power has failed while git was writing it
+        write(shop, f".git/refs/heads/{r['branch']}", "")
+    for place in shop, shop / "src":
+        code, out, err = clean(capsys, place, "-y", "--all")
+        assert (code, out) == (2, []) and err.startswith("error: git ") and err.count("\n") == 1, err
+    assert len(files) == 4 and all(file.exists() for file in files)
+
+
+def test_a_name_from_a_server_cannot_drive_the_terminal(shop, calib, monkeypatch, capsys):
+    r = do(shop, calib, monkeypatch, "bughunt")
+    try:
+        sh(shop, "update-ref", f"refs/remotes/origin/x\x9b2K\x9b1A\u202e/{r['branch']}", r["branch"])
+    except subprocess.CalledProcessError:
+        pytest.skip("this system does not take such a name")
+    sh(shop, "branch", "-D", r["branch"])
+    code, out, _ = clean(capsys, shop, "-y")
+    assert code == 0 and "in no other branch than origin/x" in out[1] and all(line.isprintable() for line in out)
 
 
 # ------------------------------------------------------------ what is not from a run

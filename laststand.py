@@ -1360,9 +1360,15 @@ WORTH = {"kept": True, "verified": True, "dropped": False, "rejected": False}
 LITTLE = 0.1  # of the lines that a job was about. Once more than this has changed, it is worth doing again
 RUNS = 20  # so many are looked at, for each folder of a repository
 OURS = ("laststand/[0-9]*", "laststand-[0-9]*")  # the branches that runs make, here or on another computer
-# All the others, for git
-THEIRS = (*(f"--exclude={name}" for name in OURS), "--branches", *(f"--exclude=*/{name}" for name in OURS), "--remotes")
+PULLS = ("pr/[0-9]*", "pull/[0-9]*", "merge-requests/[0-9]*")  # names under which people let git fetch pull requests
 ONE_FILE = re.compile(r":\d+ \d+ [0-9a-f]+ ([0-9a-f]+) \w\0([^\0]+)")  # in what git prints with --raw -z
+
+
+def theirs(*aliases: str) -> tuple:
+    """All other branches, for git. A pull request is none: nobody has agreed to that yet. Nor is an alias, a name that
+    only leads to another branch."""
+    here, away = (*OURS, *aliases), (*(f"*/{name}" for name in (*OURS, *PULLS)), *aliases)
+    return (*(f"--exclude={name}" for name in here), "--branches", *(f"--exclude={name}" for name in away), "--remotes")
 
 
 def job_id(kind: str, key: str) -> str:
@@ -1401,7 +1407,7 @@ class Past:
         # A commit that was squashed or cherry-picked has another name. But it leaves the same files.
         since = f"--since=@{max(0, min(r['began'] for r in runs) - 86_400)} +0000"  # not every clock is right
         log = _git(s.root, "-c", "diff.relative=false", "log", "--raw", "-z", "--no-abbrev", "--no-renames",
-                   "--format=%x01%H", since, "HEAD", *THEIRS, "--")
+                   "--format=%x01%H", since, "HEAD", *theirs(), "--")
         commits = {name: ONE_FILE.findall(files) for name, files in re.findall(r"\x01(\w+)\0([^\x01]*)", log.stdout)}
         for r in reversed(runs):  # the newest one has the last word
             with contextlib.suppress(Exception):
@@ -4118,12 +4124,12 @@ class Rest:
     more: bool = False  # it stays, but not if the user wants all to go
     why: str = ""
 
-    def judge(self, state: Path, root: Path, used: dict, everything: bool) -> list:
-        """Decide about it. Returns its parts: a branch can go before the files. `used` says in which folder a branch is
-        checked out."""
+    def judge(self, state: Path, root: Path, others: tuple, used: dict, everything: bool) -> list:
+        """Decide about it. Returns its parts: a branch can go before the files. `others` are the branches that are not
+        from runs, for git, and `used` says in which folder a branch is checked out."""
         runs = runs_of(state, self.stamp)
         made = set().union(*(run.commits for run in runs))
-        missing = {name: not_taken_over(root, end, next(
+        missing = {name: not_taken_over(root, end, others, next(
             (run for run in runs if end in run.commits or run.branch and name.endswith(run.branch)), None))
             for name, end in {**self.away, **self.branches}.items()}
         commits = set().union(*missing.values())
@@ -4131,7 +4137,7 @@ class Rest:
         if commits:
             self.why = f"{many(len(commits), 'commit')} {'is' if len(commits) == 1 else 'are'} in no other branch"
             if not self.open:
-                self.why += f" than {next(name for name in self.away if missing[name])}"
+                self.why += f" than {one_line(next(name for name in self.away if missing[name]))}"
         elif missing:
             self.why = "all of its work is in other branches"
         elif made:
@@ -4209,27 +4215,52 @@ def runs_of(state: Path, stamp: str) -> list:
     return runs
 
 
-def not_taken_over(root, end: str, run: Made | None) -> set:
+def not_taken_over(root, end: str, others: tuple, run: Made | None) -> set:
     """The commits up to this one that are only in branches of laststand. None if the user has taken the work over in
     another way: a commit that was squashed, rebased or cherry-picked has another name, but it leaves the same files.
 
     So for each file that is not as it was where the run began, there must be a commit in another branch that leaves it
     just like this. It must have come after the last one of this branch, and it must have been written since the run
     began. If others had such a file before, that says nothing: the run may have gone back to it for a reason."""
-    listed = set(git(root, "rev-list", end, "--not", *THEIRS, "--", check=True).split())
+    listed = set(git(root, "rev-list", end, "--not", *others, "--", check=True).split())
     if not (listed and run and run.base):
         return listed
     # If git cannot tell any of this, it says nothing. Then they count as not taken over.
     raw = ("--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none")
     made = set(AS_LEFT.findall(git(root, "diff-tree", "-r", *raw, run.base, end, "--")))
-    dates = git(root, "log", "--no-merges", "--format=%ct", end, "--not", run.base, *THEIRS, "--").split()
+    dates = git(root, "log", "--no-merges", "--format=%ct", end, "--not", run.base, *others, "--").split()
     if made and dates:
         log = git(root, "-c", "diff.relative=false", "log", *raw, "--format=%x01%at",
-                  f"--since=@{max(map(int, dates))} +0000", *THEIRS, f"^{run.base}", "--")
+                  f"--since=@{max(map(int, dates))} +0000", *others, f"^{run.base}", "--")
         if made <= {file for written, files in re.findall(r"\x01(\d+)\0([^\x01]*)", log)
                     if int(written) >= run.began for file in AS_LEFT.findall(files)}:
             return set()
     return listed
+
+
+def branches_in(root) -> tuple[dict, list]:
+    """All branches with their last commits, by their full names, and the names that only lead to one of them."""
+    ends, aliases = {}, []
+    p = _git(root, "for-each-ref", "--format=%(objectname) %(refname) %(symref)", "refs/heads", "refs/remotes")
+    if p.returncode or re.search(f"laststand[/-]{WHEN}", p.stderr):  # a branch that git cannot read is not gone
+        raise git_failed("for-each-ref", p)
+    for line in p.stdout.split("\n")[:-1]:
+        end, ref, leads_to = line.split(" ")
+        if leads_to:
+            aliases.append(ref.split("/", 2)[2])
+        else:
+            ends[ref] = end
+    return ends, aliases
+
+
+def only_there(root, go: list, ends: list) -> set:
+    """The commits up to these ends that are nowhere else: in no branch that stays, not on a server, not under a tag."""
+    if not ends:
+        return set()
+    aliases = [f"--exclude={name}" for name in branches_in(root)[1]]
+    gone = [f"--exclude={name}" for rest in go for name in rest.branches]
+    return set(git(root, "rev-list", *ends, "--not", *aliases, *gone, "--branches", *aliases, "--remotes", "--tags",
+                   "--", check=True).split())
 
 
 def left_here(root: Path, state: Path, everything: bool) -> list:
@@ -4243,11 +4274,11 @@ def left_here(root: Path, state: Path, everything: bool) -> list:
             return found.setdefault(stamp, Rest(stamp, began))
         return None
 
-    used = {}
+    others, used = theirs(), {}
     if _git_can_protect(root):
-        for line in git(root, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/remotes",
-                        check=True).splitlines():
-            end, _, ref = line.partition(" ")
+        ends, aliases = branches_in(root)
+        others = theirs(*aliases)
+        for ref, end in ends.items():
             if (m := RUN_BRANCH.fullmatch(ref)) and (rest := of(m[2])):
                 if ref.startswith("refs/heads/"):
                     rest.branches[m[1]] = end
@@ -4260,13 +4291,15 @@ def left_here(root: Path, state: Path, everything: bool) -> list:
                 place = value
             elif what == "branch":
                 used[value.removeprefix("refs/heads/")] = place
+    elif any((folder / ".git").exists() for folder in (root, *root.parents)):
+        git(root, "rev-parse", "--git-dir", check=True)  # or this is no folder without git: git only cannot say
     for folder, pattern in (state, RUN_REPORT), (state / "out", RUN_OUTPUT):
         for path in folder.glob("*"):
             if (m := pattern.fullmatch(path.name)) and (rest := of(m[1])):
                 inside = () if path.is_symlink() else os.walk(path)
                 rest.files[path] = max(1, sum(len(files) for _, _, files in inside))
     return [part for _, rest in sorted(found.items()) if rest.branches or rest.files
-            for part in rest.judge(state, root, used, everything)]
+            for part in rest.judge(state, root, others, used, everything)]
 
 
 def clean(root: Path, everything: bool, sure: bool) -> tuple[int, dict]:
@@ -4288,10 +4321,8 @@ def clean(root: Path, everything: bool, sure: bool) -> tuple[int, dict]:
             say(f"remove: {rest}: {rest.why}")
         if not go:
             return 0, {}
-        # Commits can also be on a server, under a tag, or in a branch that stays.
         lost = {name: end for rest in go for name, end in rest.open.items()}
-        others = [f"--exclude={name}" for rest in go for name in rest.branches] + ["--branches", "--tags", "--remotes"]
-        count = int(git(root, "rev-list", "--count", *lost.values(), "--not", *others, "--", check=True)) if lost else 0
+        count = len(only_there(root, go, list(lost.values())))
         if count:
             say("note: jobs whose work you throw away are worth less here from then on")
         if not sure:
