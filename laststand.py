@@ -282,16 +282,16 @@ class Budget:
 
 
 def parse_budget(text: str) -> Budget:
-    """'2M', '500k', '1500000' -> tokens; '$5', '5usd' -> dollars. A comma only separates thousands: 2,50 is an
+    """'2M', '500k', '1500000' -> tokens; '$5', '5$', '5usd' -> dollars. A comma only separates thousands: 2,50 is an
     error, since many people mean 2.50 by it."""
-    m = re.fullmatch(r"(\$)?\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.?\d+)\s*([kmb])?\s*(usd|tokens?|tok)?",
+    m = re.fullmatch(r"(\$)?\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.?\d+)\s*([kmb])?\s*(usd|\$|tokens?|tok)?",
                      text.strip().lower().replace("_", ""))
-    if not m or ("," in m[2] and m[3]):
-        raise ValueError(f"cannot parse budget {text!r} (try 2M, 1.5M, 500k, $5 or $2.50)")
+    if not m or ("," in m[2] and m[3]) or (m[1] and m[4] == "$"):
+        raise ValueError(f"cannot parse budget {text!r} (try 2M, 500k, $5 or 2.5$)")
     n = float(m[2].replace(",", "")) * {"k": 1e3, "m": 1e6, "b": 1e9, None: 1}[m[3]]
     if n <= 0:
         raise ValueError("budget must be positive")
-    return Budget("usd" if (m[1] or m[4] == "usd") else "tokens", n)
+    return Budget("usd" if (m[1] or m[4] in ("usd", "$")) else "tokens", n)
 
 
 def parse_duration(text: str) -> float:
@@ -1499,7 +1499,7 @@ def main(argv=None) -> int:
                        ("run", "show the plan, ask, then run it with Claude Code")):
         p = sub.add_parser(name, help=text, description=text)
         p.add_argument("repo", **where)
-        p.add_argument("-b", "--budget", required=True, help="tokens (2M, 500k) or dollars ($5, 5usd)")
+        p.add_argument("-b", "--budget", required=True, help="tokens (2M, 500k) or dollars ($5, 5$, 5usd)")
         p.add_argument("-g", "--goal", default="", help="what a good outcome looks like, in a few English words")
         p.add_argument("--mode", choices=list(RESERVE), default="burn",
                        help="burn (default): the budget expires, use it. conserve: it runs low, "

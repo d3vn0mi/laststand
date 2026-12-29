@@ -8,6 +8,10 @@ settled.
 
 ## [Unreleased]
 
+### Added
+
+- Budget amounts can end with a dollar sign, as in `'5$'` or `'2.5 $'` (#3).
+
 ## [0.1.1] - 2026-12-28
 
 The first public release. laststand scans a repository, plans the most valuable jobs that a token or dollar

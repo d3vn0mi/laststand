@@ -28,13 +28,16 @@ SAMPLE_TOKENS = 2 + 4 + 37509 + 11491 // 10
 @pytest.mark.parametrize("text,unit,total", [
     ("2M", "tokens", 2e6), ("500k", "tokens", 5e5), ("$5", "usd", 5.0), ("5usd", "usd", 5.0),
     ("1_500_000", "tokens", 1.5e6), ("1,500,000 tokens", "tokens", 1.5e6), (" $2.50 ", "usd", 2.5),
+    ("5$", "usd", 5.0), ("2.5$", "usd", 2.5), ("2.5 $", "usd", 2.5), ("1,250.50$", "usd", 1250.5),
 ])
 def test_parse_budget_ok(text, unit, total):
     b = parse_budget(text)
     assert (b.unit, b.total, b.spent) == (unit, total, 0.0)
 
 
-@pytest.mark.parametrize("text", ["garbage", "", "0", "$0", "-5", "5 euros", "k"])
+@pytest.mark.parametrize("text", [
+    "garbage", "", "0", "$0", "-5", "5 euros", "k", "$5$", "2,50$", "5$$", "5usd$", "0$",
+])
 def test_parse_budget_rejects(text):
     with pytest.raises(ValueError):
         parse_budget(text)

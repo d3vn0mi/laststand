@@ -23,7 +23,7 @@ staying at the keyboard. This page says what works in version 0.1, and what does
   one long line, and which wraps in a narrow or enlarged terminal. Long job names are cut off.
 - **Numbers without words**, such as `value/$ 63000.0`.
 - **English only.** Messages, prompts and the keywords that `--goal` understands are English.
-- **`$5` has to be quoted** in most shells. `5usd` works everywhere.
+- **`$5` has to be quoted** in most shells. You can also write `'5$'` or `'2.5 $'`. `5usd` works everywhere.
 
 The first two are planned for [0.2](../ROADMAP.md): one full line per job with the totals first, and `--json`.
 

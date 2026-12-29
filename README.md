@@ -99,7 +99,7 @@ README and a CI workflow. Two more jobs wrote a security audit and a code review
 
 | Option | Meaning |
 |---|---|
-| `-b`, `--budget` | `2M` or `500k` are tokens, `'$5'` or `5usd` are dollars. Quote the `$`, or your shell replaces it. |
+| `-b`, `--budget` | `2M` or `500k` are tokens. For dollars use `'$5'`, `'5$'` or `5usd`. Quote amounts containing `$` or spaces. |
 | `-g`, `--goal` | What a good outcome looks like, in a few English words. Jobs that match are worth up to 3 times more. |
 | `--mode burn` | The default, for a budget that expires: use all but 5% of it. |
 | `--mode conserve` | For a budget that runs low: keep 20%, and buy only the jobs and models with above-median value for their cost. |
