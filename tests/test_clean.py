@@ -59,7 +59,7 @@ def learned(root):
 def reads(root, calib, monkeypatch):
     """A run that only makes a report."""
     Team(monkeypatch)
-    return run(root, calib, [Task("custom-1", "custom", "read it", "read it", 1000)])
+    return run(root, calib, [Task("custom-1234567", "custom", "read it", "read it", 1000)])
 
 
 # ------------------------------------------------------------ what is there
@@ -724,14 +724,17 @@ def test_nothing_else_goes(shop, calib, monkeypatch, capsys):
     """Neither the memory of laststand, nor what others have put there, nor a branch with nearly such a name."""
     r = do(shop, calib, monkeypatch, "bughunt")
     names = ["laststand/20261229", "laststand/2026-12-29", "laststand/20261299-061613", "laststand/20261229-061613-b",
-             "laststand/idea", "laststand-20261229-061613x", "my/laststand/20261229-061613", "20261229-061613"]
+             "laststand/idea", "laststand-20261229-061613x", "my/laststand/20261229-061613", "20261229-061613",
+             "laststand/２０２６1229-061613"]
     for name in names:
         sh(shop, "branch", name)
     sh(shop, "tag", "laststand-20261229-061613")
     state = laststand.state_dir(shop)
     others = ["agreed", "notes.md", "report-mine.md", "report-20261229.md", "report-20261229-061613-mine.md",
               "report-20261229-061613.txt", "20261229-061613-mine.txt", "out/mine.txt", "out/20261229-0616-mine.txt",
-              "out/20261229-061613.txt", "out/my-20261229-061613-a.txt", "out/20261299-061613-mine.txt",
+              "out/20261229-061613.txt", "out/20261229-061613-notes.txt", "out/20261299-061613-todo-1234567.txt",
+              "out/my-20261229-061613-todo-1234567.txt", "out/20261229-061613-todo-1234567-corrected.patch",
+              "out/20261229-061613-todo-1234567.txt~", "out/２０２６1229-061613-todo-1234567.txt",
               "work/20261229-061613-a.txt", "bench/20261229-061613-a.txt"]
     for name in others:
         write(state, name)
@@ -744,6 +747,17 @@ def test_nothing_else_goes(shop, calib, monkeypatch, capsys):
     assert sh(shop, "for-each-ref") == "\n".join(line for line in refs.splitlines() if r["branch"] not in line)
 
 
+@pytest.mark.parametrize("name", [
+    "bughunt-0a1b2c3.txt", "bughunt-0a1b2c3.patch", "bughunt-0a1b2c3-tests.txt", "bughunt-0a1b2c3/key.local",
+    "2-my-own-kind-0a1b2c3.txt", "proposed-12.txt", "commits-run.txt", "commits-run.patch", "left-3.patch",
+    "2-left-1/notes.log", "todo-0a1b2c.md"])  # the last one is from version 0.1
+def test_all_names_that_runs_give_are_known(shop, calib, monkeypatch, capsys, name):
+    r = reads(shop, calib, monkeypatch)
+    write(laststand.state_dir(shop) / "out", f"{r['stamp']}-{name}")
+    code, out, _ = clean(capsys, shop, "-y")
+    assert (code, out[-1], left(shop)) == (0, "removed: 3 files", ([], []))
+
+
 def test_a_link_leads_nowhere(shop, calib, monkeypatch, capsys, tmp_path):
     """Neither one in the place of a file, nor one among those that a job has made and git does not take."""
     r = reads(shop, calib, monkeypatch)
@@ -754,8 +768,8 @@ def test_a_link_leads_nowhere(shop, calib, monkeypatch, capsys, tmp_path):
     write(out, f"{r['stamp']}-todo-1234567/build/b.txt")
     try:
         (out / f"{r['stamp']}-todo-1234567" / "link").symlink_to(tmp_path / "mine", target_is_directory=True)
-        (out / f"{r['stamp']}-link").symlink_to(tmp_path / "mine", target_is_directory=True)
-        (out / f"{r['stamp']}-broken").symlink_to(tmp_path / "nowhere")
+        (out / f"{r['stamp']}-docs-1234567").symlink_to(tmp_path / "mine", target_is_directory=True)
+        (out / f"{r['stamp']}-docs-1234567.txt").symlink_to(tmp_path / "nowhere")
     except OSError:
         pytest.skip("only an administrator may make links here")
     code, lines, _ = clean(capsys, shop, "-y", "--all")
@@ -770,16 +784,16 @@ def test_all_that_a_run_can_leave_goes(repo, calib, monkeypatch, capsys):
 
     def work(folder, prompt, live):
         write(folder, "w.py", "x = 1\n")
-        if "edit 1" in prompt:
+        if "edit 1111111" in prompt:
             write(folder, "deep/er/key.local")
             return Result(False, 20_000, 0.1, error="it has stopped")
     test_memory.judged(repo, calib, monkeypatch, Trial("1 failed", "FAILED test_it"), work=work, tasks=[
-        Task(f"custom-{n}", "custom", f"edit {n}", f"edit {n}", 1000, write=True) for n in (1, 2)])
+        Task(f"custom-{n}", "custom", f"edit {n}", f"edit {n}", 1000, write=True) for n in (1111111, 2222222)])
     state = laststand.state_dir(repo)
     files = left(repo)[1]
     assert {re.sub(r"^(out/)?(report-)?\d{8}-\d{6}", "", name) for name in files} == {
-        ".md", "-custom-2.txt", "-custom-1.patch", "-custom-2.patch", "-custom-1/deep/er/key.local",
-        "-custom-1-tests.txt", "-custom-2-tests.txt"}
+        ".md", "-custom-2222222.txt", "-custom-1111111.patch", "-custom-2222222.patch",
+        "-custom-1111111/deep/er/key.local", "-custom-1111111-tests.txt", "-custom-2222222-tests.txt"}
     code, out, _ = clean(capsys, repo, "-y", "--all")
     assert code == 0 and out[1].startswith("remove: 7 files (2 patches) of run ") and out[-1] == "removed: 7 files"
     assert sorted(f.relative_to(state).as_posix() for f in state.rglob("*") if not f.is_dir()) == [
@@ -860,7 +874,7 @@ def test_the_example_on_the_page_is_a_real_one(shop, monkeypatch, capsys, asked)
         write(state, f"run-{stamp}.json", json.dumps({"jobs": jobs, "branch": branch, "base": base, "began": 0}))
         write(state, f"report-{stamp}.md")
         for n in range(answers + patches):
-            write(state, f"out/{stamp}-todo-{n}.{'txt' if n < answers else 'patch'}")
+            write(state, f"out/{stamp}-todo-{n:07x}.{'txt' if n < answers else 'patch'}")
         return branch
     take(shop, a_run("20261214-230512", 3, 10, 1), "squash")
     sh(shop, "branch", "-D", a_run("20261217-101205", 2, 6))

@@ -4103,10 +4103,12 @@ def init(root: Path) -> None:
 
 # All of that has the time in its name at which the run began. A number behind it can belong to a second run within that
 # second, to a second branch, or to the name of a job. Nobody can tell, so all that has the same time counts as one run.
-WHEN = r"(\d{8}-\d{6})"
-RUN_BRANCH = re.compile(rf"refs/(?:heads|remotes/.+)/(laststand[/-]{WHEN}(?:-\d+)*)")
-RUN_REPORT = re.compile(rf"report-{WHEN}(?:-\d+)?\.md(?:\.new)?")
-RUN_OUTPUT = re.compile(rf"{WHEN}-.+")
+WHEN = "([0-9]{8}-[0-9]{6})"
+RUN_BRANCH = re.compile(rf"refs/(?:heads|remotes/.+)/(laststand[/-]{WHEN}(?:-[0-9]+)*)")
+RUN_REPORT = re.compile(rf"report-{WHEN}(?:-[0-9]+)?\.md(?:\.new)?")
+# What belongs to a job has its id, and version 0.1 made these shorter. What belongs to a working copy has its number.
+RUN_OUTPUT = re.compile(rf"{WHEN}(?:-[0-9]+)?-(?:[a-z0-9-]+-[0-9a-f]{{6,7}}|(?:proposed|left)-[0-9]+|commits-run)"
+                        r"(?:-tests\.txt|\.txt|\.md|\.patch)?")
 AS_LEFT = re.compile(r":\d+ (\d+) [0-9a-f]+ ([0-9a-f]+) \w\0([^\0]+)")  # like ONE_FILE, and whether it can be started
 UNREAD = 7 * 86_400  # so many seconds the files of a run stay that nobody may have read yet
 
