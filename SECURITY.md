@@ -127,6 +127,8 @@ credits you unless you prefer not to be named.
 - A secret in a file whose name does not give it away, or in an environment variable that looks like any other.
 - What you pass to Claude Code yourself through `LASTSTAND_CLAUDE_ARGS`.
 - A repository that you have not named for a login. It goes through the normal one.
+- What takes the place of your normal login if that ends during a run. If you have saved a sign-in for an API account,
+  such as that of `ant auth login`, Claude Code may go on with it. That cannot happen to a login with a name.
 - A filter (`filter.*`) in the `.git/config` of a repository that somebody handed you as a folder or an archive.
   git runs it for every `git status` as well, and laststand cannot tell it from Git LFS. With git 2.54, the same goes
   for a hook that is defined there (`hook.*`): only later versions can turn those off. A clone never brings such
