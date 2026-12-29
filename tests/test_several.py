@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import signal
 import sys
 import threading
@@ -948,6 +949,24 @@ def test_a_limit_is_not_forgotten_if_the_run_breaks_off_at_the_same_time(tmp_pat
     code, r, _ = ran(capsys, *roots, "-b", "2M", "--only", "todo", "-j", "1")
     assert code == 1 and [turn.name for turn in turns] == ["one", "two"] and r["stop"] == over
     assert r["repositories"][1]["stop"].startswith("crashed: OSError: ")
+
+
+@pytest.mark.parametrize("lost", ["the answer", "the record"])
+def test_an_outage_is_not_forgotten_if_the_run_breaks_off_at_the_same_time(tmp_path, capsys, monkeypatch, turns, lost):
+    """What has come of the session is written down first, and the disk can be full."""
+    roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))]
+    state = laststand.state_dir(roots[0])
+
+    def work(folder, prompt, live):
+        if lost == "the record":
+            full_disk(monkeypatch, state)
+        else:
+            shutil.rmtree(state / "out")
+        return Result(False, 0, 0.0, "API Error: 529", error="API Error: 529", outage=True)
+    Team(monkeypatch, work=work)
+    code, r, _ = ran(capsys, *roots, "-b", "2M", "--only", "todo", "-j", "1")
+    assert code == 1 and [turn.name for turn in turns] == ["one"] and r["stop"] == "API Error: 529"
+    assert r["repositories"][0]["stop"].startswith("crashed: ")
 
 
 def test_a_limit_stands_whatever_ends_after_it(tmp_path, capsys, monkeypatch, turns):

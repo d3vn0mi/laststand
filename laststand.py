@@ -3434,8 +3434,12 @@ class Run:
 
     def book(self, job: Job) -> None:
         """Book what a session has cost, and write down what it has said."""
-        self.over = self.over or job.live.over  # here, because each session gets here, even if the run breaks off
+        # First what is for all repositories: each session gets here, but the run can break off at any line below.
+        self.over = self.over or job.live.over
         res, task, entry = job.future.result(), job.task, job.entry
+        if res.outage:  # the CLI has already retried: every other job would fail the same way
+            self.over = self.over or res.error
+            self.no_more(f"stopped: {res.error}", 1)
         said = printable(res.text).strip()
         if res.ok and not (said or task.write):
             res = replace(res, ok=False, error="it has said nothing")
@@ -3465,9 +3469,6 @@ class Run:
         if res.known and res.tokens > 0 and not self.mock:
             self.calib.record(ts=self.stamp, kind=task.kind, model=job.opt.model, est=base_tokens(task),
                               tokens=res.tokens, usd=res.usd, ok=res.ok, seconds=round(res.seconds, 1))
-        if res.outage:  # the CLI has already retried: every other job would fail the same way
-            self.over = self.over or res.error
-            self.no_more(f"stopped: {res.error}", 1)
 
     def land(self) -> None:
         """Put what the next job has made on top of all that has landed before, and have it tested. So the tests see
