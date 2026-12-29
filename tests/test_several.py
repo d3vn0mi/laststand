@@ -406,6 +406,20 @@ def test_jobs_that_one_repository_defines_are_only_for_that_one(tmp_path, capsys
     assert "docstrings" in second and "src/b.blade" in second
 
 
+def test_a_goal_can_be_that_of_a_single_one(tmp_path, capsys, monkeypatch):
+    """A repository can ask for one, and that says nothing about the others. One that somebody types is for all."""
+    one = sized(tmp_path, "one", 1, **{"laststand.toml": '[settings]\ngoal = "fewer bugs"\n'})
+    two = sized(tmp_path, "two", 2)
+    monkeypatch.setattr(laststand, "is_terminal", lambda stream: True)
+    monkeypatch.setattr(laststand, "agree", lambda text: True)
+    before, first, second = re.split("\nrepository [12] of 2: ", call(capsys, "plan", one, two, "-b", "2M")[1])
+    assert "\ngoal: " not in before + second and "\ngoal: fewer bugs\n" in first
+    _, plan, _ = planned(capsys, one, two, "-b", "2M")
+    assert "goal" not in plan and [found["goal"] for found in plan["repositories"]] == ["fewer bugs", ""]
+    out = call(capsys, "plan", one, two, "-b", "2M", "-g", "tests")[1]
+    assert out.count("\ngoal: ") == 1 and "\ngoal: tests\n" in out.split("\nrepository 1 of 2: ")[0]
+
+
 # ----------------------------------------------------------------- run
 
 @pytest.fixture

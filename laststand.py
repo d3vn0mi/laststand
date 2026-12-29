@@ -4966,7 +4966,7 @@ class Plan:
         say(f"plan: {self.nothing or self.headline()}")
         if not self.tasks:
             return
-        self.show_terms(self.args.budget)
+        self.show_terms(self.args.budget, self.args.goal)
         self.show_files()
         self.show_counting()
         say()
@@ -4979,13 +4979,13 @@ class Plan:
                 f"{budget.fmt(self.capacity)} that it may spend ({self.used / self.capacity:.0%}), in about "
                 f"{span(self.seconds)}{f' with up to {jobs} at a time' if jobs > 1 else ', one at a time'}")
 
-    def show_terms(self, budget: Budget) -> None:
+    def show_terms(self, budget: Budget, goal: str) -> None:
         """What a run may cost, what it is for, and who pays."""
         args = self.args
         say(f"budget: {budget.fmt(budget.total)}{f', {args.reserve:.0%} of it in reserve' if args.reserve else ''}, "
             f"mode {args.mode}{f', done in {span(args.deadline)} at most' if args.deadline else ''}")
-        if args.goal:
-            say(f"goal: {one_line(args.goal)}")
+        if goal:
+            say(f"goal: {one_line(goal)}")
         full = how_full(self.windows, self.paid, self.payer) if args.cmd == "run" and not self.mock else []
         say("\n".join([f"paid by: {self.payer or 'nobody yet: ' + self.problem}", *full]))
 
@@ -5228,11 +5228,14 @@ class Several:
         say(f"plan: {many(jobs, 'job')} in {many(len(plans), 'repository')}, for {self.budget.fmt(self.used)} of the "
             f"{self.budget.fmt(self.capacity)} that it may spend ({self.used / self.capacity:.0%}), one repository "
             f"after the other, in about {span(sum(plan.seconds for plan in plans))}")
-        first.show_terms(self.budget)
+        goals = {plan.args.goal for plan in plans}  # a repository can ask for one of its own
+        first.show_terms(self.budget, first.args.goal if len(goals) == 1 else "")
         first.show_counting()
         self.notes += [note for note in first.notes if len(plans) > 1 and all(note in plan.notes for plan in plans)]
         for plan in plans:
             say(f"\n{self.name(plan)}\nplan: {plan.headline()}")
+            if len(goals) > 1 and plan.args.goal:
+                say(f"goal: {one_line(plan.args.goal)}")
             plan.show_files()
             say()
             plan.show_jobs()
@@ -5253,11 +5256,10 @@ class Several:
             documents.append(plan.document())
         args, budget = self.args, self.budget
         return self.with_those_left_out(
-            repositories=documents, mode=args.mode, goal=args.goal, unit=budget.unit, budget=budget.total,
-            reserve=args.reserve, may_spend=round(self.capacity, 4), planned=round(self.used, 4),
-            deadline=args.deadline, seconds=sum(document["seconds"] for document in documents),
-            paid_by=self.plans[0].payer if self.plans else "",
-            problem=self.nothing or self.plans[0].problem, notes=self.notes)
+            repositories=documents, mode=args.mode, unit=budget.unit, budget=budget.total, reserve=args.reserve,
+            may_spend=round(self.capacity, 4), planned=round(self.used, 4), deadline=args.deadline,
+            seconds=sum(document["seconds"] for document in documents), notes=self.notes,
+            paid_by=self.plans[0].payer if self.plans else "", problem=self.nothing or self.plans[0].problem)
 
     def agreed(self) -> bool:
         first, tested, edits = self.plans[0], 0, []
