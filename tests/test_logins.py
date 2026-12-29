@@ -324,6 +324,14 @@ def test_a_repository_in_a_repository_has_a_login_of_its_own(code):
     assert (pays(outer), pays(inner)) == ("work", "work")
 
 
+def test_what_git_ignores_is_no_part_of_the_repository(code):
+    """Its copies are made without that. And in that folder itself, jobs see nothing else."""
+    shop = a_repo(code, "shop", **{".gitignore": "notes/\n"})
+    write(shop, "notes/app.py", "x = 1\n" * 60)
+    ours(table("work", shop / "notes"))
+    assert (pays(shop), pays(shop / "notes")) == ("", "work")
+
+
 def test_a_submodule_belongs_to_the_folder_that_it_is_in(code):
     lib, shop = a_repo(code, "lib"), a_repo(code / "work", "shop")
     sh(shop, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "lib")
@@ -363,16 +371,17 @@ def test_a_link_in_a_folder_belongs_to_what_is_in_there(code, capsys, monkeypatc
 @pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
 @pytest.mark.parametrize("pwd", [None, "", "relative", "/nowhere", "/"])
 def test_only_a_true_word_of_the_shell_counts(code, capsys, monkeypatch, states, pwd):
-    client = a_repo(code / "disk", "client")
-    (code / "work" / "client").symlink_to(client, target_is_directory=True)
+    client, here = a_repo(code / "disk", "client"), code / "work" / "clients"
+    here.mkdir(parents=True)
+    (here / "client").symlink_to(client, target_is_directory=True)
     ours(table("work", code / "work"))
-    monkeypatch.chdir(code / "work" / "client")
+    monkeypatch.chdir(here / "client")
     if pwd is None:
         monkeypatch.delenv("PWD", raising=False)
     else:
         monkeypatch.setenv("PWD", pwd)
     assert who(capsys) == MAX  # nobody can know better
-    monkeypatch.chdir(code / "work")
+    monkeypatch.chdir(here)
     assert who(capsys, "client") == TEAM
 
 
@@ -495,8 +504,9 @@ def test_a_copy_of_another_repository_is_a_part_of_the_folder_as_well(code, caps
     ours(table("work", code / "work"))
     for root, place in (notes, plain / "notes"), (notes, inside), (a_repo(code, "x"), plain / "node_modules" / "x"):
         sh(root, "worktree", "add", "-q", "--detach", str(place))
+    (plain / "odd" / ".git").mkdir(parents=True)  # whatever that is, it comes from nowhere else
     assert (who(capsys, plain), who(capsys, inside.parent)) == (MAX, TEAM)
-    for place in copy, plain / ".hidden" / "copy":  # the sessions can read what a scan does not look at
+    for place in copy, plain / ".hidden" / "copy", plain / "node_modules" / "copy":  # they see more than a scan does
         sh(shop, "worktree", "add", "-q", "--detach", str(place))
         assert who(capsys, plain) == (
             f"[login.work] pays for {place}, and that is only a part of {plain}. {NO_COPY}. Run laststand for each "
