@@ -5,9 +5,9 @@ sentence after it is true. What is done already is in the [changelog](CHANGELOG.
 
 ## After 0.3
 
-- **A login for each repository.** Your own `config.toml` can say which login pays for which folders, and no job there
-  ever runs with another one. So a run over several repositories can use the plan for work in some, and your own in the
-  others. Whether one repository may use several logins is [an open question](https://github.com/d3vn0mi/laststand/issues/10).
+- **Several logins for one repository.** When one of your plans is used up, the run goes on with the next one that you
+  have named. Only if Anthropic's rules allow that, which is
+  [an open question](https://github.com/d3vn0mi/laststand/issues/10).
 
 What gets built after that depends on what people miss, so
 [say so](https://github.com/d3vn0mi/laststand/issues/new/choose).

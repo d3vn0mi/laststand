@@ -16,6 +16,13 @@ settled.
   the next.
   [Several repositories](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#several-repositories) has
   the rules.
+- `[login.NAME]` in your own `config.toml` says which login of Claude Code pays for which repositories, such as a plan
+  for work and one of your own. A run can go over repositories of both, and no session ever goes through another login
+  than the one that you have named.
+  [Several logins](https://github.com/d3vn0mi/laststand/blob/main/docs/settings.md#several-logins) has the rules.
+- Without a command, laststand shows how much of each of these logins is used. The one whose week ends first is at the
+  top.
+- The report and the record of a run say who has paid for it.
 
 ## [0.3.0] - 2026-12-29
 

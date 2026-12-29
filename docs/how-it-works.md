@@ -403,9 +403,10 @@ the others.
 using it, there is a mistake in its settings, or nothing to do. Of two folders that belong to the same repository,
 only the first one counts. A folder that does not exist is probably a typing mistake: then nothing begins at all.
 
-**A limit, an outage or Ctrl-C is for all.** The run ends, and those whose turn has not come are named in the end. The
-same happens once the time or the budget is used up. Until all is over, no other run can begin in any of these
-repositories.
+**A limit or an outage is for all that the same login pays for.** Mostly that is all of them, and the run ends. If you
+have [several logins](settings.md#several-logins), the repositories of the others still get their turns, with what is
+left. Ctrl-C ends all of it, and so does the end of the time or of the budget. Those whose turn has not come are named
+in the end. Until all is over, no other run can begin in any of these repositories.
 
 Each has a branch, a report and a record of its own, as if you had started it there alone. `clean` asks for each.
 

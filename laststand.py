@@ -4710,7 +4710,8 @@ def command_line() -> argparse.ArgumentParser:
         p.add_argument("--again", action="store_true",
                        help="offer all jobs, also those that were done before, or whose work waits for your review")
         p.add_argument("--no-config", action="store_true",
-                       help="read neither the laststand.toml of the repository nor your own config.toml")
+                       help="go without the laststand.toml of the repository and your own config.toml. Only the logins "
+                            "in there still count")
         p.add_argument("--json", action="store_true", help=machine)
         if name == "scan":
             continue

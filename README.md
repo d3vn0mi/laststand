@@ -173,7 +173,7 @@ the rules.
 | `--executor mock` | Go through the whole run with invented results. Spends nothing, and changes nothing in the repository. |
 | `--after-run` | A command to run when the run is over, such as one that [tells your phone](https://github.com/d3vn0mi/laststand/blob/main/docs/scripts.md#when-a-run-is-over). |
 | `--json` | One [JSON document](https://github.com/d3vn0mi/laststand/blob/main/docs/scripts.md#for-programs---json) on stdout, for a program. What is for people goes to stderr. |
-| `--no-config` | Read none of the two files below. |
+| `--no-config` | Go without the two files below. Only [your logins](https://github.com/d3vn0mi/laststand/blob/main/docs/settings.md#several-logins) still count. |
 | `-y`, `--yes` | Do not ask before spending. If the repository has tests, this needs `--test` or `--no-test` as well: a command that laststand has found by itself only runs once somebody has seen it. The same goes for what the `laststand.toml` of a repository [asks for](https://github.com/d3vn0mi/laststand/blob/main/docs/settings.md#what-a-repository-can-only-ask-for): agree to that once without `--yes`. |
 
 **You need not type them each time.** `laststand.toml` in a repository says what is worth doing there, for everybody
@@ -316,6 +316,11 @@ Claude does not say how many tokens you have left. So begin small, and look here
 The numbers are those of the `/usage` screen in Claude Code, and asking for them is free. A run shows them too, before
 it asks you. It does not begin once a limit is reached, and goes without a model whose own limit is.
 
+**More than one plan?** `~/.laststand/config.toml` can say which login pays for which repositories, such as one for work
+and one of your own. What you have named for one of them never goes through another one. Without a command, laststand
+then shows all of them.
+[Several logins](https://github.com/d3vn0mi/laststand/blob/main/docs/settings.md#several-logins) has the rules.
+
 **Burn mode needs a deadline**, or it could use up on Tuesday what you need until Sunday. Take the reset, or the time
 when you want to work yourself again. To set one for good, see
 [Modes](https://github.com/d3vn0mi/laststand/blob/main/docs/settings.md#modes).
@@ -336,7 +341,9 @@ half as much as Opus, Haiku a fortieth.
   of your limit a budget is.
 - It knows how the tests of common tools are run, in the folder that you name or in one above it. In a repository with
   several projects side by side, name the command yourself with `--test`.
-- Several repositories take turns, so that takes longer than side by side. And the same login pays for all of them.
+- Several repositories take turns, so that takes longer than side by side.
+- A repository has one login. Once that is used up, laststand does not go on with another plan of yours. Whether it may
+  is [an open question](https://github.com/d3vn0mi/laststand/issues/10).
 - What a job is worth is a rough score to rank jobs. Only what has become of earlier jobs is measured, so the first
   plans in a repository are the roughest.
 - Messages are only in English. And nobody who uses a screen reader every day has told us yet how laststand sounds. See
@@ -362,6 +369,15 @@ and never sees your credentials. Signed in with a plan, `claude -p`
 Anthropic [says](https://code.claude.com/docs/en/legal-and-compliance) that those limits assume ordinary,
 individual use, and it can change its rules. Read them, and use laststand for your own work. (Both pages
 read on 2026-12-28.)
+
+**May I use one plan for work, and one of my own?** "Useful for running multiple accounts side by side", says
+[Claude Code's documentation](https://code.claude.com/docs/en/env-vars) about `CLAUDE_CONFIG_DIR`, and that is what
+laststand uses for
+[a login for each repository](https://github.com/d3vn0mi/laststand/blob/main/docs/settings.md#several-logins).
+But the [Usage Policy](https://www.anthropic.com/legal/aup) does not allow anybody to create several accounts to
+"circumvent product guardrails". Nobody has told us whether a usage limit is one of those, so laststand never changes to
+another login because one is used up. We have found no page that says in so many words that one person may have two
+plans, and none that forbids it. (Read on 2026-12-29.)
 
 **What leaves my machine?** Jobs are Claude Code sessions, so what they read goes where Claude Code sends
 it. laststand makes no network calls of its own and collects nothing.
