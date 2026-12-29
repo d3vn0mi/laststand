@@ -557,10 +557,13 @@ def test_scoring_that_costs_more_than_its_part_makes_the_other_plans_smaller(tmp
         return "scored"
     monkeypatch.setattr(laststand, "smart_score", scored)
     costs[:] = 1_000, 60_000  # the second one has 48k
-    code, plan, err = planned(capsys, *roots, "-b", "100k", "--smart")
+    code, plan, err = planned(capsys, *roots, "-b", "100k", "--smart", "--max-commits", "2")
     [one], [two] = plan["repositories"], plan["left_out"]
     assert code == 0 and plan["may_spend"] == one["may_spend"] == pytest.approx(34_000)
     assert 0 < plan["planned"] == one["planned"] <= 34_000 and one["notes"].count("scored") == 1
+    assert [note[:33] for note in one["notes"] if "at most" in note] == ["a run makes at most 2 commits, be"]  # all
+    listed = [job["title"] for job in one["jobs"] + one["standby"]]
+    assert one["standby"] and len(set(listed)) == len(listed)
     assert two["why"].endswith(" jobs fits into the 0 tokens that it may spend")
     assert re.search(r"^plan: \d+ jobs in 1 repository, for \S+ tokens of the 34\.0k tokens that it may spend \(\d\d%",
                      err, re.M)
