@@ -2466,13 +2466,14 @@ def login_for(root: Path, logins: list, paths=(), copied: bool = True) -> Login:
             + ". It is the same code, so both would have to be the same one")
     top = checkout(root)  # its git folder has all of the code as well, and can be anywhere
     kept = [git_folder(top)] if top else []
+    # Who only gets there by a link to a part has named no more than what that link is in. So what is named for the same
+    # login in there is only a part as well.
     ways = [way for way in ways if same_folder(way, whole)]
     own = next(filter(None, (login_of(place, logins) for place in at_home(*ways, whole) + kept)), logins[0])
     login = next(iter(found), own)
     if not copied:
         all_have(login, root, logins, paths)
         return login
-    # Who only gets there by a link to a part has named no more than what that link is in.
     parts = named_parts(root, login if login == own else None, logins)
     names = [one_spelling(name) for name in seen_by_jobs(whole)] if parts else []
     for part, (other, folder) in parts.items():

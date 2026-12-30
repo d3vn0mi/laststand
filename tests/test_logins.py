@@ -995,8 +995,9 @@ def test_a_part_that_is_named_in_another_copy_is_in_the_folder_as_well(code, cap
 
     def said(named, there, root=plain):
         return f"[login.work] names {named}, which {there} is a copy of, and that is only a part of {root}. {NO_COPY}. "
-    ours(table("work", fix / "client"))
-    assert who(capsys, plain).startswith(said(fix / "client", shop / "client"))
+    for part in "client", "client/app.py":
+        ours(table("work", fix / part))
+        assert who(capsys, plain).startswith(said(fix / part, shop / part))
     ours(table("work", fix / "old", plain / "new"))
     sh(shop, "rm", "-r", "-q", "old")
     assert who(capsys, plain) == MAX  # it is no longer there
@@ -1016,6 +1017,19 @@ def test_a_part_that_is_named_in_another_copy_is_in_the_folder_as_well(code, cap
     ours(table("work", mono / "client" / "one"))  # and if the folder is itself in a copy
     assert who(capsys, copy / "client").startswith(
         said(mono / "client" / "one", copy / "client" / "one", copy / "client"))
+
+
+def test_a_copy_can_be_without_a_commit(code, capsys, states):
+    """That is a new branch without a history. Then jobs work right in the copy."""
+    mono, copy = a_repo(code, "mono", **{"client/app.py": "x = 1\n"}), code / "copy"
+    sh(mono, "worktree", "add", "-q", str(copy))
+    sh(copy, "checkout", "-q", "--orphan", "new")
+    ours(table("work", mono / "client"))
+    assert who(capsys, copy).startswith(f"[login.work] names {mono / 'client'}, which {copy / 'client'} is a copy of, ")
+    sh(copy, "rm", "-r", "-q", "-f", "client")
+    assert who(capsys, copy) == MAX
+    ours(table("work", mono))
+    assert who(capsys, copy) == TEAM
 
 
 def test_a_closed_folder_somewhere_else_changes_nothing(code, capsys, closed, states):
