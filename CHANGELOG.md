@@ -8,6 +8,11 @@ settled.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-30
+
+The plan said the wrong thing about who pays if a key, a cloud or a gateway is only named in your own settings of Claude
+Code. If that is so for you, please update: a run may have gone through another login than the one that you were shown.
+
 ### Fixed
 
 - The plan and the question name the payer that the jobs really have. laststand asked Claude Code in a way that also
