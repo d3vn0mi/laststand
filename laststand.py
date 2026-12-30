@@ -2020,32 +2020,52 @@ def claude_cli(args: list, timeout: float = 30) -> subprocess.CompletedProcess:
 PER_TOKEN = "billed per token"  # what preflight() says about an account that has no limits which reset
 
 
+def logged_in(*options: str) -> dict:
+    """What `claude auth status` says, or nothing if that is no usable answer. It also names the user and their
+    organization: never print it whole."""
+    named = [word for word in extra_args() if word.startswith("--settings=")]  # those can name another payer
+    try:
+        auth = json.loads(claude_cli([*options, *named, "auth", "status"]).stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {}
+    return auth if isinstance(auth, dict) else {}
+
+
 def preflight() -> tuple[str, str]:
-    """(who pays for the jobs, why no job could start). Asks the CLI two free questions.
-    The answer also names the user and their organization: never print it whole."""
+    """(who pays for the jobs, why no job could start). Asks the CLI free questions."""
     try:
         version = claude_cli(["--version"]).stdout
-        auth = json.loads(claude_cli(["auth", "status"]).stdout)
-        method = auth.get("authMethod")
     except FileNotFoundError as e:
         return "", str(e)
-    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
-        return "unknown (`claude auth status` gave no usable answer)", ""
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown (`claude` gave no usable answer)", ""
     found = tuple(int(n) for n in re.findall(r"\d+", version)[:3])
     if found < MIN_CLAUDE:
         return "", (f"Claude Code {'.'.join(map(str, MIN_CLAUDE))} or later is needed, "
                     f"this is {'.'.join(map(str, found)) or 'unknown'}: run `claude update`")
+    auth = logged_in("--restricted")  # as each job, which does not read the settings that the user has for Claude Code
+    method, source, unused = auth.get("authMethod"), auth.get("apiKeySource"), "Your Claude plan is not used"
+    if not auth:
+        return "unknown (`claude auth status` gave no usable answer)", ""
     if not auth.get("loggedIn"):
-        return "", "claude is not logged in: run `claude` once to log in"
+        return "", ("`claude` is only logged in by your own settings of it (`env` or `apiKeyHelper`), and no job reads "
+                    "those. Set the same in the environment, or give the jobs a file with it: "
+                    "LASTSTAND_CLAUDE_ARGS='--settings ~/FILE'" if logged_in().get("loggedIn") else
+                    "claude is not logged in: run `claude` once to log in")
     if method == "claude.ai":
         return f"your Claude {auth.get('subscriptionType') or ''} plan".replace("  ", " "), ""
-    if method == "api_key":
-        source = auth.get("apiKeySource") or "an API key"
-        return (f"an API account, {PER_TOKEN} (key from {source}). Your Claude plan is not used; "
-                f"to use it, unset the key"), ""
+    if method in ("api_key", "api_key_helper"):
+        return (f"an API account, {PER_TOKEN}{f' (key from {source})' if source else ''}. {unused}"
+                + "; to use it, unset the key" * (source == "ANTHROPIC_API_KEY")), ""
     if method == "third_party":
-        return f"your {auth.get('apiProvider')} account, {PER_TOKEN}. Your Claude plan is not used", ""
-    return "the account behind the token in your environment", ""
+        return f"your {auth.get('apiProvider')} account, {PER_TOKEN}. {unused}", ""
+    if method != "oauth_token":
+        return f"unknown (`claude` calls it {method})", ""
+    for name in "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN":  # a plan can be behind that
+        if os.environ.get(name):
+            return f"the account behind the token in {name}", ""
+    return (f"the account behind a token from an Anthropic profile or from settings, probably {PER_TOKEN}. {unused}; "
+            "to use it, take that token out of the settings, or run `claude` and log in with /login"), ""
 
 
 def at_time(then: float, now: float) -> str:
@@ -2217,12 +2237,25 @@ def status() -> dict:
 
 
 def extra_args() -> list:
-    """What LASTSTAND_CLAUDE_ARGS adds to every session."""
-    text = os.environ.get("LASTSTAND_CLAUDE_ARGS", "")
+    """What LASTSTAND_CLAUDE_ARGS adds to every session. Settings can choose who pays, and which server gets the code.
+    So a file of them has to be the same from everywhere: a relative path would lead to one of the repository."""
+    text, extra = os.environ.get("LASTSTAND_CLAUDE_ARGS", ""), []
     try:
-        return shlex.split(text.replace("\\", "\\\\") if WINDOWS else text)  # it would eat the backslashes of a path
+        words = iter(shlex.split(text.replace("\\", "\\\\") if WINDOWS else text))  # it would eat those of a path
     except ValueError as e:
-        raise ValueError(f"LASTSTAND_CLAUDE_ARGS: {e}") from None
+        raise RuntimeError(f"LASTSTAND_CLAUDE_ARGS: {e}") from None
+    for word in words:
+        option, _, value = word.partition("=")
+        if option == "--settings":
+            value = value or next(words, "")
+            if not value.startswith("{"):  # or it is the settings themselves
+                value = os.path.expanduser(value)
+                if not (Path(value).is_absolute() and os.path.isfile(value)):
+                    raise RuntimeError("LASTSTAND_CLAUDE_ARGS: --settings takes the whole path of a file, and "
+                                       f'"{one_line(value)}" is none')
+            word = f"{option}={value}"
+        extra.append(word)
+    return extra
 
 
 def run_claude(prompt: str, cwd, model: str, write: bool, max_usd: float, timeout: float,
@@ -4858,10 +4891,7 @@ class Plan:
     def check(self) -> None:
         """Who pays, and what is left of that? A RuntimeError if a run cannot start."""
         args = self.args
-        try:
-            extra_args()
-        except ValueError as e:
-            raise NoStart(e) from None
+        extra_args()
         self.mock, self.models = args.executor == "mock", args.models
         self.payer, self.problem = ("nobody, this is a mock run", "") if self.mock else self.login.who
         self.endless = not (args.thrifty or args.deadline or self.mock)
