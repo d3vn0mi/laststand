@@ -1200,8 +1200,10 @@ def test_a_part_that_is_named_in_another_copy_is_in_the_folder_as_well(code, cap
     for root in mono, copy:
         write(root, "client/one/app.py", "x = 1\n")
     ours(table("work", mono / "client" / "one"))  # and if the folder is itself in a copy
-    assert who(capsys, copy / "client").startswith(
-        said(mono / "client" / "one", copy / "client" / "one", copy / "client"))
+    why = said(mono / "client" / "one", copy / "client" / "one", copy / "client")
+    assert who(capsys, copy / "client").startswith(why)
+    (copy / "client" / ".git").mkdir()  # git takes no notice of an empty one
+    assert who(capsys, copy / "client").startswith(why)
 
 
 def test_a_copy_can_be_without_a_commit(code, capsys, states):
