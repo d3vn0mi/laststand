@@ -313,7 +313,7 @@ def test_two_copies_cannot_send_each_other_round_and_round(code, monkeypatch):
     one, two = code / "one", code / "two"
     for each in one, two:
         write(each, ".git", "gitdir: somewhere\n")
-    monkeypatch.setattr(laststand, "git_folder", lambda top: top / "somewhere")
+    monkeypatch.setattr(laststand, "git_folder", lambda top: code / "gits" / top.name)
     monkeypatch.setattr(laststand, "main_checkout", lambda top: (two if top == one else one) / "in")
     with pytest.raises(RuntimeError, match=f"nobody can tell where {re.escape(str(one))} comes from: "):
         laststand.at_home(two / "src", one)
@@ -419,6 +419,30 @@ def test_a_repository_with_files_can_say_that_it_is_bare(code, capsys, states, h
     assert (who(capsys, shop / "client"), who(capsys, shop / "src")) == (TEAM, MAX)
     ours(table("work", shop / hidden))  # that has all of the code
     assert who(capsys, copy) == who(capsys, shop / "client") == TEAM
+    for root in shop, copy:
+        write(root, "new/app.py", "x = 1\n" * 60)
+    ours(table("work", shop / "new"))
+    assert who(capsys, copy / "new") == TEAM
+    inside, other = shop / "new" / "lib.git", code / "other"
+    sh(a_repo(code, "first"), "clone", "-q", "--bare", ".", str(inside))
+    sh(inside, "worktree", "add", "-q", "--detach", str(other))
+    ours(table("work", other, inside) + table("me", shop))
+    assert who(capsys, other) == TEAM  # it is at home where it is named
+
+
+@pytest.mark.parametrize("name", [".bare", "git"])
+def test_a_git_folder_can_have_another_name(code, capsys, states, name):
+    """If the `.git` next to it leads there, the repository is where it is, also if it only has copies by now."""
+    shop, copy = a_repo(code, "shop", **{"client/app.py": "x = 1\n"}), code / "copy"
+    sh(shop, "init", "-q", f"--separate-git-dir={shop / name}")
+    sh(shop, "worktree", "add", "-q", str(copy))
+    for _ in range(2):
+        ours(table("work", shop))
+        assert who(capsys, copy) == TEAM
+        ours(table("work", shop / "client"))
+        assert who(capsys, copy).startswith(only_a_part(shop / "client"))
+        for folder in "src", "client":
+            shutil.rmtree(shop / folder, ignore_errors=True)
 
 
 def test_a_git_file_can_lead_to_a_repository_that_has_its_files_elsewhere(code, capsys, states):

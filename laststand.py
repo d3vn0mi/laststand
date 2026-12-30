@@ -2420,18 +2420,22 @@ def from_elsewhere(top: Path) -> bool:
 def main_checkout(top: Path) -> Path:
     """That of the repository which this checkout belongs to. It can be this one. If it is bare, its folder."""
     common = git_folder(top)
+    around = common.parent
     if fact(top, "rev-parse", "--show-prefix"):  # git has gone further up, to another repository
         raise RuntimeError(f"nobody can tell whose code is in {as_typed(top)}: its .git leads to nowhere")
     # A submodule has its git folder in that of the project around it. Asked in a copy, git may not say where it is.
     if place := fact(common, f"--git-dir={common}", "config", "core.worktree"):
         return Path(common, place).resolve()
-    if common.name == ".git" and not only_copies(common):
-        # Or somebody only keeps that there. Then hardly any of the files are next to it.
-        said = fact(common.parent, "ls-files", "-t", "-c", "-d", "-m", "-z").split("\0")[:-1]
+    if only_copies(common):
+        return common
+    if common.name == ".git":  # or somebody only keeps that there. Then hardly any of the files are next to it
+        said = fact(around, "ls-files", "-t", "-c", "-d", "-m", "-z").split("\0")[:-1]
         # H should be there, and so should M, which waits for a merge. R is gone. C is changed, or gone as well.
         should, gone, changed = ({entry[2:] for entry in said if entry[0] in tags} for tags in ("HM", "R", "C"))
         if should - changed or not gone and len(should) != 1:  # one name alone can be the same by chance
-            return common.parent
+            return around
+    elif os.path.lexists(around / ".git") and same_folder(Path(around, *git_says(around)[2:]), common):
+        return around  # the `.git` next to it leads there
     if is_bare(common):
         return common
     if same_folder(Path(top, fact(top, "rev-parse", "--git-dir")), common):
@@ -2456,9 +2460,9 @@ def at_home(*paths: Path) -> list:
                 break  # it is in a bare repository, and that is at home there
             if around_bare(top):
                 continue
+            if same_folder(common.parent, top):
+                break  # it has its git folder in there
             if not from_elsewhere(top):
-                if same_folder(common, top / ".git"):
-                    break
                 continue  # it is an empty folder, for example, and git has looked further up as well
             main = main_checkout(top)
             if not same_folder(main, top):
