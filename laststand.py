@@ -34,6 +34,7 @@ import textwrap
 import threading
 import time
 import tomllib
+import unicodedata
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -2300,17 +2301,40 @@ def same_folder(one: Path, other: Path) -> bool:
     return one.resolve() == other.resolve()  # not every file system gives its files numbers
 
 
-def as_reached(name: str) -> Path:
-    """The path to a folder, with the links that somebody has typed or gone through. The system does not remember those.
-    But a link in ~/work belongs to what is in ~/work, wherever it leads."""
-    path = Path(name)
+def leads_to(path: Path) -> str:
+    """The text of a link, or "" for what is none. Windows has junctions as well, and calls them something else."""
+    try:
+        text = os.readlink(path)
+    except (OSError, ValueError):
+        return ""
+    return text[4:] if WINDOWS and text[5:6] == ":" else text  # a drive can have four more characters before it there
+
+
+def first_link(path: Path) -> Path | None:
+    """The one that somebody comes to first on the way there."""
+    return next((above for above in (*reversed(path.parents), path) if leads_to(above)), None)
+
+
+def as_reached(name: str) -> list:
+    """All paths of a folder that somebody goes through who types this: first what is typed, then the same with its
+    first link replaced by where that leads, and so on. The system does not remember those. But a link in ~/work belongs
+    to what is in ~/work, wherever it leads, and so does a link to that one."""
+    path, places = Path(name), []
     if not path.is_absolute():
         here = Path(os.environ.get("PWD", ""))  # the shell knows. Or nobody has told it that this is another one now
         path = (here if here.is_absolute() and same_folder(here, Path.cwd()) else Path.cwd()) / path
-    if ".." not in path.parts:
-        return path
-    back = len(path.parts) - path.parts[::-1].index("..")  # up to there, a link is left where it leads to
-    return Path(*path.parts[:back]).resolve().joinpath(*path.parts[back:])
+    for _ in range(100):  # one can lead to itself, or further into itself. No system follows that many
+        place, rest = Path(path.anchor), list(path.parts[1:])
+        # Behind a link, `..` is the folder around the one that it leads to. For Windows, it undoes the name before it.
+        while rest and (WINDOWS or rest[0] != ".." or not leads_to(place)):
+            part = rest.pop(0)
+            place = place.parent if part == ".." else place / part
+        if not rest:
+            places.append(place)
+        if not (link := first_link(place)):
+            break
+        path = Path(link.parent, leads_to(link), place.relative_to(link), *rest)
+    return places
 
 
 def checkout(folder: Path) -> Path | None:
@@ -2330,14 +2354,23 @@ def git_folder(top: Path) -> Path:
     return Path(top, said).resolve()
 
 
-def comes_from(top: Path) -> Path:
-    """The main checkout of the repository that this one belongs to, which can be itself. If it is bare, its folder."""
+def from_elsewhere(top: Path) -> bool:
+    """Whether the `.git` in there leads to another folder. A repository that has it as a folder is at home there."""
+    return os.path.isfile(top / ".git") or bool(leads_to(top / ".git"))
+
+
+def main_checkout(top: Path) -> Path:
+    """That of the repository which this checkout belongs to. It can be this one. If it is bare, its folder."""
     common = git_folder(top)
+    if fact(top, "rev-parse", "--show-prefix"):  # git has gone further up, to another repository
+        raise RuntimeError(f"nobody can tell whose code is in {as_typed(top)}: its .git leads to nowhere")
     # A submodule has its git folder in that of the project around it. Asked in a copy, git may not say where it is.
     if place := fact(top, f"--git-dir={common}", "config", "core.worktree"):
         return Path(common, place).resolve()
-    if common.name == ".git":
-        return common.parent
+    if common.name == ".git":  # or somebody only keeps that there. Then none of the files is next to it
+        names = fact(common.parent, "ls-files", "-z").split("\0")[:-1]
+        if not names or any(os.path.lexists(common.parent / name) for name in names):
+            return common.parent
     if fact(top, f"--git-dir={common}", "config", "--type=bool", "core.bare") == "true":
         return common
     if same_folder(Path(top, fact(top, "rev-parse", "--git-dir")), common):
@@ -2346,53 +2379,129 @@ def comes_from(top: Path) -> Path:
                        f"it keeps {as_typed(common)}. Run laststand in the repository itself")
 
 
-def login_for(root: Path, logins: list, paths=(), copied: bool = True) -> Login:
-    """The one login that pays for this folder: that of the closest one that the user has named, or else the first. The
-    same code can have several places, and all of them count: the `paths` that lead here, and the repository that a copy
-    made with `git worktree` comes from. And all that the sessions see has to have the same login. That is the whole
-    repository if they get a copy of it, and else what is in this folder."""
-    named = [(login, folder) for login in logins for folder in login.repos if os.path.isdir(folder)]
-    if not named:
-        return logins[0]
-    top = checkout(root)
+def at_home(*paths: Path) -> list:
+    """These folders, and where the code in them is at home. A folder in a copy made with `git worktree` is that in the
+    main checkout of the repository. A submodule is a part of its project, so in a copy of that, it is where the project
+    has it. So is another repository whose git folder is not in there. One that has it is at home where it is."""
+    places = list(dict.fromkeys(paths))
+    for place in places:  # it grows
+        if len(places) > 40:
+            raise RuntimeError(f"nobody can tell where {as_typed(paths[-1])} comes from: one repository leads to "
+                               "another one, and that one back")
+        start = link.parent if (link := first_link(place)) else place  # what is behind a link has a path of its own
+        for top in (above for above in (start, *start.parents) if os.path.lexists(above / ".git")):
+            if not from_elsewhere(top):
+                if same_folder(git_folder(top), top / ".git"):
+                    break
+                continue  # it is an empty folder, for example, and git has looked further up as well
+            main = main_checkout(top)
+            if any(same_folder(above, main) for above in (place, *place.parents) if top in above.parents):
+                break  # it is in the folder of the bare repository itself, which the `.git` next to it leads to
+            if not same_folder(main, top):
+                places += {main / place.relative_to(top)} - {*places}
+                break
+    return places
 
-    def closest(place: Path) -> Login | None:
-        return next((login for above in (place, *place.parents) for login, folder in named
-                     if same_folder(above, folder)), None)
-    found = {}
-    for place in *paths, root, *([comes_from(top)] if top else []):
-        if login := closest(place):
+
+def login_of(place: Path, logins: list) -> Login | None:
+    """That of the closest folder at or above this one which the user has named."""
+    return next((login for above in (place, *place.parents) for login in logins for folder in login.repos
+                 if same_folder(above, folder)), None)
+
+
+def login_for(root: Path, logins: list, paths=(), copied: bool = True) -> Login:
+    """The one login that pays for this folder: that of the closest one that the user has named, or else the first. What
+    counts is all that the sessions see: the whole repository if they get a copy of it, and else what is in this folder.
+    The same code can have several places, and all of them count: the `paths` that lead there, and where it is at home.
+    If those have different logins, or a part of the code has another one, that is a RuntimeError."""
+    if not any(login.repos for login in logins):
+        return logins[0]
+    whole = folders_above(root)[-1] if copied else root
+    depth = len(root.relative_to(whole).parts)
+
+    def for_all(path: Path) -> Path:
+        """The folder that has all of it, as somebody gets there. But a link to a part of it says where that link is."""
+        above = ((path, *path.parents)[depth:] or [path])[0]
+        return above if same_folder(above, whole) else path
+    found: dict = {}
+    for place in at_home(*map(for_all, paths), whole):
+        if login := login_of(place, logins):
             found.setdefault(login, place)
     if len(found) > 1:
         raise RuntimeError("two logins could pay for it: " + ", and ".join(
             f"[login.{login.name}] for {as_typed(place)}" for login, place in found.items())
             + ". It is the same code, so both would have to be the same one")
-    # What is left is a submodule in a copy of a project: git keeps it with the project.
-    login = next(iter(found), top and closest(git_folder(top)) or logins[0])
+    top = checkout(root)  # its git folder has all of the code as well, and can be anywhere
+    kept = [git_folder(top)] if top else []
+    own = next(filter(None, (login_of(place, logins) for place in at_home(whole) + kept)), logins[0])
+    login = next(iter(found), own)
     if not copied:
-        all_have(login, root, logins, named, paths)
+        all_have(login, root, logins, paths)
         return login
-    for other, folder in named:
-        inside = checkout(place := folder.resolve())
-        if (inside not in (None, place) and same_folder(git_folder(inside), git_folder(top))
-                and not fact(place, "check-ignore", ".")):
+    # Who only gets there by a link to a part has named no more than what that link is in.
+    parts = named_parts(root, login if login == own else None, logins)
+    names = [one_spelling(name) for name in seen_by_jobs(whole)] if parts else []
+    for part, (other, folder) in parts.items():
+        if any(f"{name}/".startswith(f"{one_spelling(part)}/") for name in names):
             raise RuntimeError(f"[login.{other.name}] names {as_typed(folder)}, and that is only a part of this "
                                "repository. The sessions see all of it, so name all of it")
     return login
 
 
-def all_have(login: Login, root: Path, logins: list, named: list, paths) -> None:
+def named_by_others(login: Login | None, logins: list) -> list:
+    """All that the user has named for other logins than this one: (that login, folder)."""
+    return [(other, folder) for other in logins if other != login for folder in other.repos]
+
+
+def named_parts(root: Path, login: Login | None, logins: list) -> dict:
+    """What the user has named for other logins than this one in this repository: name of a folder in there -> (login,
+    the same as it is named). It counts in whichever checkout of the repository that is. It may be gone by now."""
+    if not (named := named_by_others(login, logins)):
+        return {}
+    whole, found = folders_above(root)[-1], {}
+    listed = fact(whole, "worktree", "list", "--porcelain").splitlines()
+    checkouts = [*at_home(whole), *(Path(line[9:]) for line in listed if line.startswith("worktree "))]
+    for other, folder in named:
+        part = Path(os.path.realpath(folder))
+        for above in part.parents:
+            if any(same_folder(above, top) for top in checkouts):
+                found.setdefault(part.relative_to(above).as_posix(), (other, folder))
+    return found
+
+
+def one_spelling(name: str) -> str:
+    """Some disks take upper and lower case for the same, and some write an accent as a character of its own."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def seen_by_jobs(top: Path) -> list:
+    """All files of a checkout that a session can get to see, as git names them: those of the last commit, because it
+    has a copy of that, and those which are only in the index or new, because a review gets what has changed since. A
+    submodule is no more than a name for it, and so is another repository in there."""
+    entries = git(top, "ls-files", "--stage", "-z", check=True).split("\0")
+    if fact(top, "rev-parse", "--verify", "-q", "HEAD"):
+        entries += git(top, "ls-tree", "-r", "-z", "HEAD", check=True).split("\0")
+    names = [entry.partition("\t")[2] for entry in entries if not entry.startswith("160000 ")]
+    if shows_new_files(top):
+        names += [name for name in git(top, "ls-files", "--others", "--exclude-standard", "-z", check=True).split("\0")
+                  if not name.endswith("/")]
+    return [name for name in names if name]
+
+
+def all_have(login: Login, root: Path, logins: list, paths) -> None:
     """A RuntimeError if anything in this folder has another login."""
     why = (f"only a part of {as_typed(root)}. Jobs would work right in there, because git knows no commit of it, and "
            "see all of it")
-    for other, folder in named:
-        if any(same_folder(above, root) for above in folder.resolve().parents):
+    for other, folder in named_by_others(login, logins):
+        part = Path(os.path.realpath(folder))
+        if part.exists() and any(same_folder(above, root) for above in part.parents):
             raise RuntimeError(f"[login.{other.name}] names {as_typed(folder)}, and that is {why}. Name all of it, or "
                                "run laststand for each project in there")
     for place, folders, files in os.walk(root):
         # With such a folder, a repository is at home here. With a file or a link, it can come from anywhere.
-        elsewhere = ".git" in files or ".git" in folders and os.path.islink(os.path.join(place, ".git"))
-        folders[:] = [name for name in folders if name != ".git"]
+        elsewhere = ".git" in files or ".git" in folders and leads_to(Path(place, ".git"))
+        # No link leads a job out of the folder. For Python, a junction is none, and it can lead around in circles.
+        folders[:] = [name for name in folders if name != ".git" and not leads_to(Path(place, name))]
         if elsewhere and (inside := Path(place)) != root:
             other = login_for(inside, logins, [path / inside.relative_to(root) for path in paths])
             if other != login:
@@ -4302,7 +4411,7 @@ def login_tables() -> dict:
         return read_file(file, own_file(), own=True).get("login", {})
     except RuntimeError:
         with contextlib.suppress(OSError, UnicodeDecodeError):
-            if file.is_file() and not re.search("login|\0", file.read_text(encoding="utf-8")):
+            if file.is_file() and not re.search("(?i)login|\0", file.read_text(encoding="utf-8")):
                 return {}  # it is about something else
         raise
 
@@ -5038,16 +5147,17 @@ def main(argv=None) -> int:
     typed["paths"] = paths = {}  # folder -> the paths that somebody has typed for it
     for name in [names] if isinstance(names, str) else [*names, *more]:
         try:
-            root, path = Path(name).resolve(), as_reached(name)
+            root, reached = Path(name).resolve(), as_reached(name)
         except FileNotFoundError:
             say("error: the folder that you are in is no longer there", sys.stderr)
             return 2
         except RuntimeError:  # before Python 3.13: a link that leads to itself
-            root = path = Path(name).absolute()
+            root = Path(name).absolute()
+            reached = [root]
         if not root.is_dir():
             say(f"error: {one_line(str(root))} is not a directory", sys.stderr)
             return 2
-        paths.setdefault(root, []).append(path)
+        paths.setdefault(root, []).extend(reached)
     # With --json, stdout is for the document alone, and all that is for people goes where the errors go. So somebody
     # can still read the plan and answer the question, while a program reads the result.
     code, found, only = 0, {}, typed.pop("json", False)
