@@ -15,8 +15,8 @@ repository with tests needs `--test` or `--no-test` as well, and what a `laststa
 | Exit code | Meaning |
 |---|---|
 | `0` | The run has delivered something. For the other commands: there is something to show |
-| `1` | It has delivered nothing, or an outage, a limit or a crash has stopped it, or its report could not be completed. Or it has not begun: there was nothing to do, the budget is too small for any job, or somebody has said no |
-| `2` | No job has started. The last line of stderr that begins with `error: ` says why: a mistake in an option or in a settings file, tests that fail already or that take until the deadline, a limit that is reached, another run in the same repository, a full disk |
+| `1` | It has delivered nothing, or an outage, a limit or a crash has stopped it, or its report could not be completed. Or the plan had no job in it, or somebody has said no |
+| `2` | Something has kept all jobs from starting. The last line of stderr that begins with `error: ` says what: a mistake in an option or in a settings file, tests that fail already or that take until the deadline, a limit that is reached, another run in the same repository, a full disk |
 | `130` | Somebody has interrupted it |
 
 With [several repositories](how-it-works.md#several-repositories), it is `0` if each one in the plan has delivered

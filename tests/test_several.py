@@ -961,6 +961,27 @@ def test_no_job_has_started_if_each_has_another_reason(tested, capsys, monkeypat
     assert "git worktree failed: no space left" in r["stop"]
 
 
+@pytest.mark.parametrize("full", [["one"], ["one", "two"]])
+def test_a_turn_without_a_job_says_why(tmp_path, capsys, monkeypatch, full):
+    """A single run has it in the last line of all. Here, that line is about all repositories."""
+    roots, reset = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))], laststand.Worktree.reset
+
+    def failed(self, *args):
+        name = self.path.parents[1].name[:3]
+        if name in full:
+            raise RuntimeError(f"git reset failed: no space left for {name}")
+        reset(self, *args)
+    monkeypatch.setattr(laststand.Worktree, "reset", failed)
+    Team(monkeypatch, work=todo)
+    code, out, err = call(capsys, "run", *roots, "-b", "2M", "--yes", "--only", "todo")
+    for number, name in enumerate(full, 1):
+        turn = out.split(f"\nrepository {number} of 2: ")[2].split("\nreport: ")[0]
+        assert "\ndone: 0 verified, 0 unverified, 0 parked\nspent: 0 tokens of " in turn
+        assert turn.endswith(f"\nstopped: git reset failed: no space left for {name}")
+    assert (code, err) == ((1, "") if len(full) == 1 else
+                           (2, "error: no job could start in any of these repositories\n"))
+
+
 @pytest.mark.parametrize("why", ["the deadline has come", "git worktree failed: no space left"])
 def test_a_single_run_without_a_job_ends_in_the_same_way(tested, capsys, monkeypatch, why):
     root, shift, move = tested("one", 1), [0], laststand.Bench.move

@@ -5516,7 +5516,7 @@ class Plan:
         budget, self.record = self.args.budget, r
         say(f"\ndone: {counts(r['jobs'])}")
         say(f"spent: {budget.fmt(r['spent'])} of {budget.fmt(r['budget'])} ({r['spent'] / r['budget']:.0%})")
-        if r["exit"] != 2:  # main() says so in the end
+        if r["exit"] != 2 or not self.alone:  # of a single run, main() says so in the end
             say(ended(r))
         for note in r["notes"]:
             say(f"note: {note}")
