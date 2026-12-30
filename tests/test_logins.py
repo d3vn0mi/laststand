@@ -354,6 +354,25 @@ def test_a_bare_repository_can_be_next_to_a_file_that_leads_to_it(code):
     assert pays(copy) == pays(around / "main") == "work"
 
 
+@pytest.mark.parametrize("hidden", [".bare", ".git"])
+def test_a_copy_can_have_the_name_of_a_folder_in_the_repository(code, capsys, states, hidden):
+    """A folder that only has a bare repository and its copies is none of them. So what is in there is no part."""
+    around = code / "shop"
+    sh(a_repo(code, "first", **{"docs/a.py": "x = 1\n"}), "clone", "-q", "--bare", ".", str(around / hidden))
+    if hidden == ".bare":
+        write(around, ".git", "gitdir: ./.bare\n")
+    for name in "main", "docs":
+        sh(around, "worktree", "add", "-q", "--detach", name)
+    ours(table("work", around / "docs"))
+    assert (who(capsys, around / "main"), who(capsys, around / "docs")) == (MAX, TEAM)
+    ours(table("work", around / "docs" / "docs"))
+    assert who(capsys, around / "main").startswith(only_a_part(around / "docs" / "docs"))
+    write(code, "notes.py", "x = 1\n" * 60)  # a folder without git has it in there
+    assert who(capsys, code).startswith(f"[login.work] names {around / 'docs' / 'docs'}, and that is only a part of ")
+    ours(table("work", around / "main" / "client"))  # which has moved out
+    assert who(capsys, code) == MAX
+
+
 def test_a_part_of_a_repository_has_no_login_of_its_own(code):
     """The sessions see all of it. So the part that somebody has named would go through the login of the rest."""
     mono = a_repo(code, "mono", **{"client/app.py": "x = 1\n"})
@@ -564,6 +583,9 @@ def test_what_has_moved_out_is_named_in_both_places(code, capsys, reviewed):
     assert (f"[login.work] names what is not there: {mono / 'client'}, {code / 'wrok'}. If that has moved out of a "
             "repository, name both places as long as its last commits have it") in notes(mono)
     assert left_out not in notes(mono, "--skip", "review")
+    ours(table("work", code / "work" / "client" / "app.py"))  # a file is there as well
+    assert "names what is not there" not in str(notes(mono))
+    ours(table("work", code / "work", mono / "client"))
     write(mono, "new.py", "x = 1\n")
     assert left_out not in notes(mono)  # it reviews what has changed since
 
@@ -882,6 +904,30 @@ def test_a_git_folder_says_nothing_about_what_happens_to_be_next_to_it(code, cap
     ours(table("work", code / "work") + table("me", code / "private"))
     assert who(capsys, shop) == TEAM
     assert who(capsys, copy).startswith(f"nobody can tell where the repository is that {copy} comes from: ")
+    sh(shop, "rm", "-q", "-r", "src")  # also if that is its only file: one name can be the same by chance
+    sh(shop, "commit", "-q", "-m", "one file")
+    assert who(capsys, copy).startswith(f"nobody can tell where the repository is that {copy} comes from: ")
+
+
+def test_a_repository_that_somebody_works_on_is_still_where_it_was(code, capsys, states):
+    """However much of it is changed, and also in the middle of a merge."""
+    shop, copy = a_repo(code / "work", "shop", **{f"{name}.py": "x = 1\n" for name in "abcd"}), code / "copy"
+    sh(shop, "worktree", "add", "-q", str(copy))
+    ours(table("work", code / "work"))
+    sh(shop, "checkout", "-q", "-b", "other")
+    for text in "x = 2\n", "x = 3\n":
+        for name in "abcd":
+            write(shop, f"{name}.py", text)
+        sh(shop, "commit", "-q", "-a", "-m", text)
+        sh(shop, "checkout", "-q", "main")
+    laststand.git(shop, "merge", "-q", "other")  # all of its files but one wait for somebody to say how
+    assert len(laststand.git(shop, "ls-files", "-u").splitlines()) == 12 and who(capsys, copy) == TEAM
+    write(shop, "src/app.py", "x = 4\n")
+    assert who(capsys, copy) == TEAM
+    sh(shop, "commit", "-q", "-a", "-m", "merged")
+    for file in shop.rglob("*.py"):
+        file.write_text("x = 5\n")
+    assert who(capsys, copy) == TEAM
 
 
 def test_files_that_are_missing_do_not_hide_where_a_repository_is(code, capsys, states):

@@ -2307,7 +2307,7 @@ class Login:
     @property
     def gone(self) -> str:
         """If a name is wrong, another login pays for what was meant. That must not go unnoticed."""
-        missing = [folder for folder in self.repos if not os.path.isdir(folder)]
+        missing = [folder for folder in self.repos if not os.path.exists(folder)]
         said = f"[login.{self.name}] names what is not there: {some([*map(as_typed, missing)])}"
         if any(map(checkout, missing)):
             said += ". If that has moved out of a repository, name both places as long as its last commits have it"
@@ -2400,12 +2400,14 @@ def main_checkout(top: Path) -> Path:
     # A submodule has its git folder in that of the project around it. Asked in a copy, git may not say where it is.
     if place := fact(top, f"--git-dir={common}", "config", "core.worktree"):
         return Path(common, place).resolve()
-    if common.name == ".git":  # or somebody only keeps that there. Then no file next to it is just as git has it
-        tags = [entry[:1] for entry in fact(common.parent, "ls-files", "-t", "-c", "-m", "-z").split("\0")]
-        if "H" not in tags or tags.count("C") < tags.count("H"):  # H: each that should be there. C: changed or gone
-            return common.parent
     if fact(top, f"--git-dir={common}", "config", "--type=bool", "core.bare") == "true":
         return common
+    if common.name == ".git":  # or somebody only keeps that there. Then hardly any of the files are next to it
+        said = fact(common.parent, "ls-files", "-t", "-c", "-d", "-m", "-z").split("\0")[:-1]
+        # H should be there, and so should M, which waits for a merge. R is gone. C is changed, or gone as well.
+        should, gone, changed = ({entry[2:] for entry in said if entry[0] in tags} for tags in ("HM", "R", "C"))
+        if should - changed or not gone and len(should) != 1:  # one name alone can be the same by chance
+            return common.parent
     if same_folder(Path(top, fact(top, "rev-parse", "--git-dir")), common):
         return top
     raise RuntimeError(f"nobody can tell where the repository is that {as_typed(top)} comes from: git only knows that "
@@ -2501,9 +2503,11 @@ def named_parts(root: Path, login: Login | None, logins: list) -> dict:
     def is_one(top: Path) -> bool:
         """Whether this is a checkout of the same repository. It knows that itself, wherever it is by now. If it is not
         there, or if the repository has moved, git still knows where it was."""
-        if os.path.lexists(top / ".git") and not fact(top, "rev-parse", "--show-prefix") and (
-                said := fact(top, "rev-parse", "--git-common-dir")):
-            return same_folder(Path(top, said), common)
+        if os.path.lexists(top / ".git") and (said := fact(
+                top, "rev-parse", "--is-inside-work-tree", "--show-prefix", "--git-common-dir")):
+            has_files, further_up, folder = said.split("\n", 2)
+            if not further_up:  # or git has found another repository there
+                return has_files == "true" and same_folder(Path(top, folder), common)
         return any(same_folder(top, place) for place in listed)
     for other, folder in named:
         for part in as_reached(str(folder)):  # a link can be where it was before somebody has moved it out
@@ -2559,6 +2563,8 @@ def all_have(login: Login, root: Path, logins: list, paths) -> None:
         if not repository or inside == root:
             continue
         if from_elsewhere(inside):
+            if fact(inside, "rev-parse", "--is-inside-work-tree") == "false":
+                continue  # it leads to a bare repository, so only the copies next to it have files
             other = login_for(inside, logins, [path / inside.relative_to(root) for path in paths])
             if other != login:
                 whose = f"[login.{other.name}]" if other.name else "your normal login"

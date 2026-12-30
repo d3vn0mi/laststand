@@ -200,7 +200,8 @@ The same code can have several places, and all of them count, also if only one i
 - **A copy** made with `git worktree` belongs to its own place, and to that of the repository that it comes from. The
   repository does not belong to the place of its copies. If git cannot say where a copy comes from, because the
   repository has moved for example, laststand leaves it out.
-- **A git folder** that you keep apart from the files only counts if no login is there for those.
+- **A git folder** that you keep apart from the files only counts if no login is there for those. It does not say where
+  they are. So if you start laststand in the folder that it is in, name that one as well.
 - If these places are there for different logins, laststand leaves the repository out, and names both. Then name the
   folder itself, because nothing is closer. For a copy, name the repository as well, for the same login.
 
