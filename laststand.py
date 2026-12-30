@@ -2002,6 +2002,7 @@ def claude_command() -> list:
 
 
 ASKED: set = set()  # what claude_cli() is waiting for
+GIVEN_UP = threading.Event()  # nobody waits for its answers any more
 
 
 def claude_cli(args: list, login: Login, timeout: float = 30) -> subprocess.CompletedProcess:
@@ -2011,8 +2012,11 @@ def claude_cli(args: list, login: Login, timeout: float = 30) -> subprocess.Comp
         def said() -> str:
             out.seek(0)
             return out.read().decode("utf-8", errors="replace")
-        p = subprocess.Popen([*claude_command(), *args], cwd=Path.home(), env=login.environment(),
-                             stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL, **OWN_GROUP)
+        command, env = [*claude_command(), *args], login.environment()
+        if GIVEN_UP.is_set():
+            raise InterruptedError
+        p = subprocess.Popen(command, cwd=Path.home(), env=env, stdin=subprocess.DEVNULL, stdout=out,
+                             stderr=subprocess.DEVNULL, **OWN_GROUP)
         ASKED.add(p)
         try:
             p.wait(timeout)
@@ -2536,6 +2540,7 @@ def ask(logins: list) -> None:
     """Find out about all of them at the same time, because each takes seconds to answer. Ctrl-C only gets through to
     this thread. So the first one has its turn here, as if there were no others, and the wait for them is in steps."""
     waiting = set(logins[1:])  # no join(): before Python 3.13, a thread counts as ended if Ctrl-C hits that
+    GIVEN_UP.clear()
 
     def about(login: Login) -> None:
         try:
@@ -2549,7 +2554,8 @@ def ask(logins: list) -> None:
         while waiting:
             time.sleep(0.05)
     except KeyboardInterrupt:  # those threads end with the program, but not what they wait for
-        end = time.monotonic() + 2
+        GIVEN_UP.set()
+        end = time.monotonic() + 2  # one of them can be about to start something
         while waiting and time.monotonic() < end:
             for p in list(ASKED):
                 signal_all(p, "SIGKILL")
