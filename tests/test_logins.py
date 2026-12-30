@@ -1238,6 +1238,40 @@ def test_ctrl_c_also_ends_what_is_asked_about_the_other_logins(capsys, monkeypat
     assert time.monotonic() - began < 25  # after 30 seconds, nobody waits for an answer any more
 
 
+@pytest.mark.skipif(laststand.WINDOWS, reason="a signal cannot be sent to oneself there")
+def test_ctrl_c_also_ends_what_is_asked_right_after_it(capsys, monkeypatch, tmp_path):
+    """It can come between two questions about another login. Then there is nothing to end yet."""
+    looked, late = threading.Event(), []
+
+    def elsewhere():
+        return threading.current_thread() is not threading.main_thread()
+
+    class Asked(set):
+        def __iter__(self):
+            looked.set()
+            return super().__iter__()
+
+        def add(self, process):
+            super().add(process)
+            if elsewhere():
+                late.append(process)
+
+    def command():
+        if not elsewhere():
+            return [sys.executable, "-c", ""]
+        os.kill(os.getpid(), signal.SIGINT)
+        looked.wait(10)
+        return [sys.executable, "-c", "import time; time.sleep(60)"]
+    monkeypatch.setattr(laststand, "ASKED", Asked())
+    monkeypatch.setattr(laststand, "claude_command", command)
+    monkeypatch.setattr(laststand, "claude_cli", REAL_CLAUDE_CLI)
+    (tmp_path / "one").mkdir()
+    ours(table("work", folder=tmp_path / "one"))
+    began = time.monotonic()
+    assert call(capsys)[0] == 130 and [until(lambda p=p: gone(p.pid)) for p in late] == [True]
+    assert time.monotonic() - began < 25  # it would give up by itself after 30 seconds
+
+
 def test_a_wrong_name_is_pointed_out_before_a_model_sees_anything(four, capsys, states, paid):
     """--smart starts a session before anybody can read the plan."""
     ours(table("work", four[0].with_name("fuor")) + table("me", "~/x", folder=four[0]))
