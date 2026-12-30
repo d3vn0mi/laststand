@@ -225,7 +225,7 @@ laststand cannot read your `config.toml`, or if there is a mistake in it, `scan`
 `--no-config`, and without a command, laststand goes on after a mistake, but only if the word `login` is nowhere in the
 file. And the `laststand.toml` of a repository cannot have such a table.
 
-This was tried with a Max and a Team plan on Linux. On macOS and Windows, only the tests have run so far. Whether one
+This was tried with two real plans on Linux. On macOS and Windows, only the tests have run so far. Whether one
 repository may go on with a second plan once the first one is used up is
 [an open question](https://github.com/d3vn0mi/laststand/issues/10).
 
