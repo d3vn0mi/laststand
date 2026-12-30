@@ -1533,6 +1533,20 @@ class Past:
         return int(git(self.s.root, "rev-list", "--count", *new, "--", check=True)), new
 
 
+def leave_out(s: RepoScan, which: list) -> list:
+    """How to tell git not to show what another login is there for in the last commits. They can spell that in another
+    way than the user, and git only knows capitals of ASCII. If some commits are left out, older ones take their place:
+    so this looks until it finds nothing new."""
+    parts, out, new = {one_spelling(part) for part in s.apart}, set(), {""}
+    while parts and new:
+        said = git(s.root, "-c", "diff.relative=false", "log", "--name-only", "--no-renames", "-z", "--format=", "-10",
+                   *which, *NO_SECRETS, *out, check=True)
+        names = {start for name in said.split("\0") for start in itertools.accumulate(name.split("/"), "{}/{}".format)}
+        new = {f":(exclude,top,literal){name}" for name in names if one_spelling(name) in parts} - out
+        out |= new
+    return [*out]
+
+
 def build_tasks(s: RepoScan, custom=(), custom_write=(), per_kind: int = 5, commits: int = MAX_COMMITS,
                 past: Past | None = None) -> list:
     """What could be done, without what earlier runs have done. `past.skipped` has that."""
@@ -1599,8 +1613,7 @@ def build_tasks(s: RepoScan, custom=(), custom_write=(), per_kind: int = 5, comm
         new, which = (0, []) if s.dirty else past.new_commits(job_id("review", "recent"))
         if s.diff is None:
             s.diff = uncommitted(s.root) if s.dirty else git_top(
-                s.root, DIFF_LIMIT, "log", *PLAIN_DIFF, "-p", "-10", "-D", *which, *NO_SECRETS,
-                *(f":(exclude,top,literal,icase){folder}" for folder in s.apart))  # earlier commits can have had them
+                s.root, DIFF_LIMIT, "log", *PLAIN_DIFF, "-p", "-10", "-D", *which, *NO_SECRETS, *leave_out(s, which))
         if s.dirty:
             what, signal, state, about = "uncommitted changes", 1.5, "before", {}
             key = f"dirty {hashlib.sha1(s.diff.encode()).hexdigest()}"  # so each state of them is reviewed once
@@ -2468,10 +2481,10 @@ def named_parts(root: Path, login: Login | None, logins: list) -> dict:
     listed = fact(whole, "worktree", "list", "--porcelain").splitlines()
     checkouts = [*at_home(whole), *(Path(line[9:]) for line in listed if line.startswith("worktree "))]
     for other, folder in named:
-        part = Path(os.path.realpath(folder))
-        for above in part.parents:
-            if any(same_folder(above, top) for top in checkouts):
-                found.setdefault(part.relative_to(above).as_posix(), (other, folder))
+        for part in as_reached(str(folder)):  # a link can be where it was before somebody has moved it out
+            for above in part.parents:
+                if any(same_folder(above, top) for top in checkouts):
+                    found.setdefault(part.relative_to(above).as_posix(), (other, folder))
     return found
 
 
@@ -2483,14 +2496,14 @@ def one_spelling(name: str) -> str:
 def seen_by_jobs(top: Path) -> list:
     """All files of a checkout that a session can get to see, as git names them: those of the last commit, because it
     has a copy of that, and those which are only in the index or new, because a review gets what has changed since. A
-    submodule is no more than a name for it, and so is another repository in there."""
+    submodule or a link is no more than a name for it, and so is another repository in there."""
     entries = git(top, "ls-files", "--stage", "-z", check=True).split("\0")
     if fact(top, "rev-parse", "--verify", "-q", "HEAD"):
         entries += git(top, "ls-tree", "-r", "-z", "HEAD", check=True).split("\0")
-    names = [entry.partition("\t")[2] for entry in entries if not entry.startswith("160000 ")]
+    names = [entry.partition("\t")[2] for entry in entries if not entry.startswith(("160000 ", "120000 "))]
     if shows_new_files(top):
         names += [name for name in git(top, "ls-files", "--others", "--exclude-standard", "-z", check=True).split("\0")
-                  if not name.endswith("/")]
+                  if not (name.endswith("/") or leads_to(top / name))]
     return [name for name in names if name]
 
 

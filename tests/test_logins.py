@@ -407,24 +407,68 @@ def test_a_part_that_is_gone_can_be_spelt_in_another_way(code, capsys, states):
     assert who(capsys, mono).startswith("[login.work] names ") and " only a part of " in who(capsys, mono)
 
 
-def test_a_review_of_earlier_commits_leaves_out_what_has_moved_out_since(code, capsys, monkeypatch, states):
-    """They still have the code that somebody has named for another login."""
-    mono, prompts = a_repo(code, "mono", **{"src/Client[1]/app.py": "theirs = 1\n"}), []
+@pytest.fixture
+def reviewed(capsys, monkeypatch, states):
+    """What a review of this folder gets to see of the lines that the tests have written."""
+    prompts = []
     monkeypatch.setattr(laststand, "run_claude", lambda prompt, *_, **__: prompts.append(prompt) or Result(
         True, 1000, 0.01, "Nothing found."))
-    write(mono, "src/Client-1/app.py", "ours = 1\n")
-    sh(mono, "add", "-A")
-    sh(mono, "commit", "-q", "-m", "another one")
-    sh(mono, "rm", "-r", "-q", "src/Client[1]")
-    sh(mono, "commit", "-q", "-m", "it has moved out")
 
     def review(root):
         prompts.clear()
         assert call(capsys, "run", root, "-b", "2M", "--yes", "--no-smart", "--only", "review", "--again")[0] == 0
-        return re.findall("(theirs|ours) = 1", prompts[0])
-    assert sorted(review(mono)) == ["ours", "theirs"]
+        return sorted({*re.findall(r"^\+(\w+) = 1$", prompts[0], re.M)} - {"x"})
+    return review
+
+
+def test_a_review_of_earlier_commits_leaves_out_what_has_moved_out_since(code, reviewed):
+    """They still have the code that somebody has named for another login. There, the disk no longer says how it is
+    spelt, and git only knows capitals of ASCII."""
+    mono = a_repo(code, "mono", **{"src/Client[1]/app.py": "theirs = 1\n", "src/\u00c9t\u00e9/app.py": "summer = 1\n"})
+    write(mono, "src/Client-1/app.py", "ours = 1\n")
+    sh(mono, "add", "-A")
+    sh(mono, "commit", "-q", "-m", "another one")
+    sh(mono, "rm", "-r", "-q", "src/Client[1]", "src/\u00c9t\u00e9")
+    sh(mono, "commit", "-q", "-m", "they have moved out")
+    assert reviewed(mono) == ["ours", "summer", "theirs"]
     ours(table("work", mono / "src" / "client[1]"))
-    assert review(mono) == review(mono / "src") == ["ours"]
+    assert reviewed(mono) == reviewed(mono / "src") == ["ours", "summer"]
+    ours(table("work", mono / "src" / "client[1]", mono / "src" / "e\u0301te\u0301"))
+    assert reviewed(mono) == reviewed(mono / "src") == ["ours"]
+
+
+def test_a_review_goes_on_with_older_commits_and_looks_at_those_as_well(code, reviewed):
+    """If it leaves out some commits, others take their place."""
+    mono = a_repo(code, "mono", **{"CLIENT/old.py": "older = 1\n"})
+    sh(mono, "rm", "-r", "-q", "CLIENT")
+    sh(mono, "commit", "-q", "-m", "away")
+    for n in range(10):
+        write(mono, "client/app.py", f"theirs{n} = 1\n")
+        sh(mono, "add", "-A")
+        sh(mono, "commit", "-q", "-m", f"theirs {n}")
+    sh(mono, "rm", "-r", "-q", "client")
+    write(mono, "ours.py", "ours = 1\n")
+    sh(mono, "add", "-A")
+    sh(mono, "commit", "-q", "-m", "moved out")
+    assert reviewed(mono) == ["ours", *(f"theirs{n}" for n in range(1, 10))]
+    ours(table("work", mono / "client"))
+    assert reviewed(mono) == ["ours"]
+
+
+@pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
+def test_a_link_can_be_where_a_part_was(code, capsys, reviewed):
+    """That is how somebody moves it out, and everything still finds it. What git has is still in there."""
+    mono, client = a_repo(code, "mono", **{"client/app.py": "theirs = 1\n"}), code / "disk" / "client"
+    client.parent.mkdir()
+    (mono / "client").rename(client)
+    (mono / "client").symlink_to(client, target_is_directory=True)
+    ours(table("work", mono / "client"))
+    assert who(capsys, mono).startswith(only_a_part(mono / "client"))
+    sh(mono, "add", "-A")
+    sh(mono, "commit", "-q", "-m", "it has moved out")
+    assert who(capsys, mono) == MAX and reviewed(mono) == []
+    ours("")
+    assert reviewed(mono) == ["theirs"]
 
 
 def test_a_repository_in_a_repository_has_a_login_of_its_own(code):
