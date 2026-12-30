@@ -269,13 +269,20 @@ settled](https://github.com/d3vn0mi/laststand/issues/10). So whatever is not cle
 that is used up, one that nobody is logged in to, two that would fit. Only what no table names goes through the normal
 login, because that is what happens without any table.
 
+**All that a session sees counts.** Mostly that is a copy of the whole repository, even if somebody has only named a
+folder in it. So no part of that can have another login, wherever git has it: in the last commit, in the index, or as a
+new file, which a review gets to see. What a session cannot see does not count, or nobody could have a submodule of a
+client in a project of their own.
+
 **All places of the code count.** It would be simpler to look only at where a folder really is. But whoever has put a
 link into `~/work`, or has made a copy of a repository in `~/work` somewhere else, expects that both are work as well.
-So the path that somebody has typed counts, the folder that it leads to, and the repository that a copy comes from. If
-they disagree, nobody pays. The same goes if git cannot answer: that is not the same as a folder without git.
+So each link on the way counts, the folder at its end, and the repository that a copy comes from. If they disagree,
+nobody pays. The same goes if git cannot answer: that is not the same as a folder without git. What nobody has gone
+through does not count, such as a link that somebody else could have taken to the same folder. To find those, laststand
+would have to look through the whole disk.
 
 **A login has one name.** With two, it would go on under the second one once it has come to its limit under the first
-one. So two tables cannot have the same folder, and one for `~/.claude` gives the normal login a name.
+one. So two tables cannot have the same folder, and one for the folder of the normal login gives that a name.
 
 **The word of Claude Code counts, not that of laststand.** A script with the name `claude` can choose the folder by
 itself, and an API key in the environment comes before each folder. So laststand asks who would pay, and which folder

@@ -187,19 +187,30 @@ of a client that you have named here never goes through your own plan.
   be mistyped. It cannot know about one that you have forgotten, or that a second clone in `~/tmp` has the same code.
 - The closest folder counts. If `~/code` is there for one login, and `~/code/client` for another one, the second one
   pays for the client.
-- Something of your own is in `~/work`? Then give your normal login a table as well, with `folder = "~/.claude"`, and
-  name it there.
-- The same code can have several places. A link in `~/work` belongs to `~/work` if you go through it, and to the folder
-  that it leads to. A copy made with `git worktree` also belongs to the place of the repository that it comes from. If
-  only one of these places is named, that counts. If they are there for different logins, laststand leaves it out.
-- A folder inside of a repository cannot have a login of its own, because each session sees all of the repository. Then
-  laststand leaves the repository out and says so. Another repository in there can have one, such as a submodule,
-  because no job sees that.
-- **Without git, or before the first commit, jobs work right in your folder**, and see all that is in there, also other
-  repositories. So all of it needs the same login.
-- If git cannot say where a copy comes from, because the repository has moved for example, laststand leaves it out.
+- Something of your own is in `~/work`? Then give your normal login a table as well, and name it there. Its `folder` is
+  `~/.claude`, or the one that you have set `CLAUDE_CONFIG_DIR` to.
 - The names can have letters, digits, `-` and `_`, 31 of them at most. The folders begin with `/`, `~` or a drive
   letter.
+
+The same code can have several places, and all of them count, also if only one is named:
+
+- **A link** in `~/work` belongs to `~/work` if you go through it, and so does the folder that it leads to, also by way
+  of other links. But whoever goes straight to that folder never comes across the link, and then laststand does not
+  know of it. So name that folder as well.
+- **A copy** made with `git worktree` belongs to its own place, and to that of the repository that it comes from. The
+  repository does not belong to the place of its copies. If git cannot say where a copy comes from, because the
+  repository has moved for example, laststand leaves it out.
+- If these places are there for different logins, laststand leaves the repository out, and names both. Then name the
+  folder itself, because nothing is closer. For a copy, name the repository as well, for the same login.
+
+Each session sees all of a repository. So all of that needs the same login:
+
+- **A folder in a repository** cannot have another login than the rest. Then laststand leaves the repository out and
+  says so, also if you have named that folder in a copy. Another repository in there can have one, such as a submodule,
+  and so can a folder that git has nothing of, such as an ignored one: no job sees those. If a folder has moved out,
+  and the last commits still have its code, a review leaves that out.
+- **Without git, or before the first commit, jobs work right in your folder**, and see all that is in there, also other
+  repositories.
 
 **Only for plans.** With `ANTHROPIC_API_KEY` set, Claude Code bills that API account, whatever folder it is given. The
 same goes for a token in the environment, and for Bedrock, Vertex and Foundry. For your normal login the question says
@@ -208,8 +219,9 @@ such a login has ended, no other sign-in that Claude Code has saved takes its pl
 This needs Claude Code 2.1.286 or later.
 
 **No option turns this off**, not even `--no-config`: who may see your code is not a matter of convenience. If
-laststand cannot read your `config.toml`, it does not begin. And the `laststand.toml` of a repository cannot have such a
-table.
+laststand cannot read your `config.toml`, or if there is a mistake in it, `scan`, `plan` and `run` do not begin. With
+`--no-config`, and without a command, laststand goes on after a mistake, but only if the word `login` is nowhere in the
+file. And the `laststand.toml` of a repository cannot have such a table.
 
 This was tried with a Max and a Team plan on Linux. On macOS and Windows, only the tests have run so far. Whether one
 repository may go on with a second plan once the first one is used up is

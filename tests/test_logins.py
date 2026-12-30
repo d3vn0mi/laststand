@@ -327,6 +327,10 @@ def test_a_repository_between_two_logins_is_left_out(code, capsys):
     with pytest.raises(RuntimeError, match=r"\[login\.me\].*\[login\.work\]") as problem:
         pays(copy)
     assert str(copy) in str(problem.value) and str(shop) in str(problem.value)
+    ours(table("work", code / "work", copy) + table("me", code / "private"))
+    assert (pays(copy), pays(notes)) == ("work", "me")  # nothing is closer than the folder itself
+    ours(table("work", code / "work") + table("me", code / "private", shop))
+    assert pays(copy) == pays(shop) == "me"
 
 
 def test_a_bare_repository_and_its_copies(code):
@@ -643,6 +647,8 @@ def test_a_link_between_two_logins_is_left_out(code, capsys, states):
         f"two logins could pay for it: [login.me] for {link}, and [login.work] for {shop}. It is the same code, so "
         "both would have to be the same one")
     assert who(capsys, shop, link).startswith("two logins could pay for it: ")  # that is one repository
+    ours(table("work", shop) + table("me", code / "private"))  # nothing is closer than the folder itself
+    assert who(capsys, link) == who(capsys, shop, link) == TEAM
 
 
 def test_what_git_cannot_say_is_not_taken_for_a_folder_without_git(code, capsys, monkeypatch, states):

@@ -24,6 +24,11 @@ settled.
   top.
 - The report and the record of a run say who has paid for it.
 
+### Changed
+
+- `--no-config`, and laststand without a command, look for logins in your `config.toml`. They end with a message if they
+  cannot read it, or if it has a mistake in it and the word `login`.
+
 ### Fixed
 
 - If the report of a run cannot be written, because the disk is full for example, the run now says all the same what it
