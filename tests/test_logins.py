@@ -1687,10 +1687,6 @@ def test_nothing_more_is_asked_after_ctrl_c(capsys, monkeypatch, tmp_path):
     over.set()
     threads[0].join(20)
     assert True not in started and capsys.readouterr().err == ""
-    ours("")
-    started.clear()
-    call(capsys)
-    assert started  # the next call asks again
 
 
 def test_a_wrong_name_is_pointed_out_before_a_model_sees_anything(four, capsys, states, paid):

@@ -2015,7 +2015,7 @@ def claude_command() -> list:
 
 
 ASKED: set = set()  # what claude_cli() is waiting for
-GIVEN_UP = threading.Event()  # nobody waits for its answers any more
+GIVEN_UP = threading.Event()  # the program ends, and nobody waits for its answers any more
 
 
 def claude_cli(args: list, login: Login, timeout: float = 30) -> subprocess.CompletedProcess:
@@ -2552,7 +2552,6 @@ def ask(logins: list) -> None:
     """Find out about all of them at the same time, because each takes seconds to answer. Ctrl-C only gets through to
     this thread. So the first one has its turn here, as if there were no others, and the wait for them is in steps."""
     waiting = set(logins[1:])  # no join(): before Python 3.13, a thread counts as ended if Ctrl-C hits that
-    GIVEN_UP.clear()
 
     def about(login: Login) -> None:
         try:

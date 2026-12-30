@@ -52,6 +52,7 @@ def pytest_collection_modifyitems(items):
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
     laststand.start_over()  # without the settings of the test before
+    laststand.GIVEN_UP.clear()  # or its Ctrl-C
     monkeypatch.setattr(laststand, "HOME", tmp_path / "home")
     monkeypatch.setenv("LASTSTAND_HOME", str(tmp_path / "home"))  # for tests that start it as a program
     (tmp_path / "me").mkdir()
