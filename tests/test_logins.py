@@ -443,20 +443,20 @@ def reviewed(capsys, monkeypatch, states):
 def test_a_review_of_earlier_commits_leaves_out_what_has_moved_out_since(code, reviewed):
     """They still have the code that somebody has named for another login. There, the disk no longer says how it is
     spelt, and git only knows capitals of ASCII."""
-    mono = a_repo(code, "mono", **{"src/Client[1]/app.py": "theirs = 1\n", "src/\u00c9t\u00e9/app.py": "summer = 1\n"})
-    write(mono, "src/Client1/app.py", "ours = 1\n")  # which a pattern of that name would find
+    mono = a_repo(code, "mono", **{"src/Client[1].py": "theirs = 1\n", "src/\u00c9t\u00e9/app.py": "summer = 1\n"})
+    write(mono, "src/Client1.py", "ours = 1\n")  # which a pattern of that name would find
     sh(mono, "add", "-A")
     sh(mono, "commit", "-q", "-m", "another one")
-    sh(mono, "rm", "-r", "-q", "src/Client[1]", "src/\u00c9t\u00e9")
+    sh(mono, "rm", "-r", "-q", "src/Client[1].py", "src/\u00c9t\u00e9")
     sh(mono, "commit", "-q", "-m", "they have moved out")
     assert reviewed(mono) == ["ours", "summer", "theirs"]
-    ours(table("work", mono / "src" / "client[1]"))
+    ours(table("work", mono / "src" / "client[1].py"))
     assert reviewed(mono) == reviewed(mono / "src") == ["ours", "summer"]
-    ours(table("work", mono / "src" / "client[1]", mono / "src" / "e\u0301te\u0301"))
+    ours(table("work", mono / "src" / "client[1].py", mono / "src" / "e\u0301te\u0301"))
     assert reviewed(mono) == reviewed(mono / "src") == ["ours"]
     sh(mono, "config", "diff.relative", "true")  # then git names files by the folder that somebody is in
     assert reviewed(mono / "src") == ["ours"]
-    ours(table("work", mono, mono / "src" / "client[1]"))  # it is all for one login
+    ours(table("work", mono, mono / "src" / "client[1].py"))  # it is all for one login
     assert reviewed(mono) == ["ours", "summer", "theirs"]
 
 
