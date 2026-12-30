@@ -752,7 +752,7 @@ def test_where_a_copy_comes_from_can_be_unknown(code, capsys, states):
     ours("")
     assert who(capsys, copy) == MAX
     ours(table("work", code / "gits"))  # all of the code is in there as well
-    assert who(capsys, shop) == TEAM
+    assert who(capsys, shop) == who(capsys, shop / "src") == TEAM
     ours(table("work", shop) + table("me", code / "gits"))
     assert who(capsys, shop) == TEAM  # but the folder that has the files says more
 
