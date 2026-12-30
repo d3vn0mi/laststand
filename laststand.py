@@ -869,6 +869,7 @@ class RepoScan:
     unused: list = field(default_factory=list)  # Patterns that match nothing. Somebody may have mistyped them
     targets: dict = field(default_factory=dict)  # kind that a settings file describes -> what its jobs are about
     diff: str | None = None  # what there is to review, once somebody has asked
+    apart: list = field(default_factory=list)  # folders that another login is there for: no prompt has code of theirs
 
     @property
     def code(self):
@@ -1598,7 +1599,8 @@ def build_tasks(s: RepoScan, custom=(), custom_write=(), per_kind: int = 5, comm
         new, which = (0, []) if s.dirty else past.new_commits(job_id("review", "recent"))
         if s.diff is None:
             s.diff = uncommitted(s.root) if s.dirty else git_top(
-                s.root, DIFF_LIMIT, "log", *PLAIN_DIFF, "-p", "-10", "-D", *which, *NO_SECRETS)
+                s.root, DIFF_LIMIT, "log", *PLAIN_DIFF, "-p", "-10", "-D", *which, *NO_SECRETS,
+                *(f":(exclude,top,literal,icase){folder}" for folder in s.apart))  # earlier commits can have had them
         if s.dirty:
             what, signal, state, about = "uncommitted changes", 1.5, "before", {}
             key = f"dirty {hashlib.sha1(s.diff.encode()).hexdigest()}"  # so each state of them is reviewed once
@@ -5327,6 +5329,7 @@ class Plan:
             return NOBODY, ""
         try:
             login = login_for(self.root, self.args.logins, self.args.paths.get(self.root, ()), self.s.is_git)
+            self.s.apart = [*named_parts(self.root, login, self.args.logins)] if self.s.is_git else []
         except RuntimeError as e:
             return "", str(e)
         self.login = self.logins.setdefault(login, login)
