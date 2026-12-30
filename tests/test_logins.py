@@ -343,6 +343,8 @@ def test_a_bare_repository_and_its_copies(code):
     for name in code / "work", bare:
         ours(table("work", name))
         assert pays(copy) == "work"
+    sh(bare, "read-tree", "main")  # it gets an index if somebody uses it to put the files on a server, for example
+    assert pays(copy) == "work"
 
 
 def test_a_bare_repository_can_be_next_to_a_file_that_leads_to_it(code):
@@ -375,18 +377,20 @@ def test_a_copy_can_have_the_name_of_a_folder_in_the_repository(code, capsys, st
     assert who(capsys, code) == MAX
 
 
-@pytest.mark.parametrize("hidden", [".bare", ".git"])
+@pytest.mark.parametrize("hidden", [".bare", ".git", "../gits/shop.git"])
 def test_what_is_next_to_a_bare_repository_is_not_from_it(code, capsys, states, hidden):
     around = code / "shop"
+    around.mkdir()
     sh(a_repo(code, "first"), "clone", "-q", "--bare", ".", str(around / hidden))
-    if hidden == ".bare":
-        write(around, ".git", "gitdir: ./.bare\n")
+    if hidden != ".git":
+        write(around, ".git", f"gitdir: {hidden}\n")
     sh(around, "worktree", "add", "-q", "--detach", "main")
     write(around, "notes/app.py", "x = 1\n" * 60)
     a_repo(around, "mine")
-    ours(table("work", bare := around / hidden))
+    ours(table("work", (around / hidden).resolve()))
     assert [who(capsys, around / name) for name in ("main", "notes", "mine")] == [TEAM, MAX, MAX]
-    assert who(capsys, around).startswith(f"[login.work] names {bare}, and that is only a part of {around}. ")
+    assert who(capsys, around).startswith("[login.work] ") and f" that is only a part of {around}. " in who(
+        capsys, around)
 
 
 def test_a_bare_repository_is_at_home_where_it_is(code, capsys, states):
@@ -398,7 +402,8 @@ def test_a_bare_repository_is_at_home_where_it_is(code, capsys, states):
     sh(copy / "all", "worktree", "add", "-q", "--detach", "main")
     write(copy / "all", "notes/app.py", "x = 1\n" * 60)
     a_repo(copy / "all", "mine")
-    ours(table("work", mono))
+    write(mono, "all/notes/app.py", "x = 1\n" * 60)
+    ours(table("work", mono / "all"))
     assert [who(capsys, copy / "all" / name) for name in ("main", "mine", "notes")] == [MAX, MAX, TEAM]
 
 
@@ -968,9 +973,11 @@ def test_where_a_copy_comes_from_can_be_unknown(code, capsys, states):
     sh(shop, "worktree", "add", "-q", str(copy))
     ours(table("work", shop, shop / "src"))  # all of it has this login
     assert who(capsys, shop) == TEAM
-    said = who(capsys, copy)
-    assert said.startswith(f"nobody can tell where the repository is that {copy} comes from: ")
-    assert str(code / "gits" / "shop.git") in said
+    for _ in range(2):
+        said = who(capsys, copy)
+        assert said.startswith(f"nobody can tell where the repository is that {copy} comes from: ")
+        assert str(code / "gits" / "shop.git") in said
+        sh(code / "gits", "init", "-q")  # what is around that folder can be another repository
     ours("")
     assert who(capsys, copy) == MAX
     ours(table("work", code / "gits"))  # all of the code is in there as well
@@ -1025,6 +1032,10 @@ def test_files_that_are_missing_do_not_hide_where_a_repository_is(code, capsys, 
     sh(shop, "clone", "-q", "--no-checkout", ".", str(bare))  # it only has a git folder
     sh(bare, "worktree", "add", "-q", "--detach", str(code / "other"))
     assert who(capsys, code / "other") == TEAM
+    for root in bare, code / "other":  # but somebody can put more next to that
+        write(root, "new/app.py", "x = 1\n" * 60)
+    ours(table("work", bare / "new"))
+    assert who(capsys, code / "other" / "new") == TEAM
 
 
 def test_a_repository_can_have_its_files_elsewhere(code, capsys, states):
