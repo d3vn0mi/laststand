@@ -373,6 +373,20 @@ def test_a_copy_can_have_the_name_of_a_folder_in_the_repository(code, capsys, st
     assert who(capsys, code) == MAX
 
 
+@pytest.mark.parametrize("hidden", [".bare", ".git"])
+def test_what_is_next_to_a_bare_repository_is_not_from_it(code, capsys, states, hidden):
+    around = code / "shop"
+    sh(a_repo(code, "first"), "clone", "-q", "--bare", ".", str(around / hidden))
+    if hidden == ".bare":
+        write(around, ".git", "gitdir: ./.bare\n")
+    sh(around, "worktree", "add", "-q", "--detach", "main")
+    write(around, "notes/app.py", "x = 1\n" * 60)
+    a_repo(around, "mine")
+    ours(table("work", bare := around / hidden))
+    assert [who(capsys, around / name) for name in ("main", "notes", "mine")] == [TEAM, MAX, MAX]
+    assert who(capsys, around).startswith(f"[login.work] names {bare}, and that is only a part of {around}. ")
+
+
 def test_a_part_of_a_repository_has_no_login_of_its_own(code):
     """The sessions see all of it. So the part that somebody has named would go through the login of the rest."""
     mono = a_repo(code, "mono", **{"client/app.py": "x = 1\n"})

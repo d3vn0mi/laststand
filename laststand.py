@@ -2370,21 +2370,35 @@ def as_reached(name: str) -> list:
     return link_by_link(path) + (link_by_link(short) if short != path and same_folder(short, path) else [])
 
 
+def git_says(top: Path) -> list:
+    """About a folder with a `.git`: "true" if files of the repository are there, "" if git has not gone further up to
+    find it, and the folder that all checkouts of it share. Or [], if it finds none."""
+    said = fact(top, "rev-parse", "--is-inside-work-tree", "--show-prefix", "--git-common-dir")
+    return said.split("\n", 2) if said else []
+
+
+def around_bare(top: Path) -> bool:
+    """Whether the `.git` in there is a bare repository, or leads to one. Then only its copies have files. What else is
+    next to it is not from there."""
+    return git_says(top)[:1] == ["false"]
+
+
 def checkout(folder: Path) -> Path | None:
-    """The closest folder at or above this one that has a `.git`. git itself looks no further than to the end of a disk,
-    nor beyond what GIT_CEILING_DIRECTORIES names."""
-    return next((above for above in (folder, *folder.parents) if os.path.lexists(above / ".git")), None)
+    """The closest folder at or above this one that is a checkout. git itself looks no further than to the end of a
+    disk, nor beyond what GIT_CEILING_DIRECTORIES names."""
+    return next((above for above in (folder, *folder.parents)
+                 if os.path.lexists(above / ".git") and not around_bare(above)), None)
 
 
 def git_folder(top: Path) -> Path:
     """The one that all checkouts of this repository share. If git cannot say which that is, this is no folder without
     git: it could be a copy of any repository."""
-    if not (said := fact(top, "rev-parse", "--git-common-dir")):
+    if not (said := git_says(top)):
         try:
-            said = git(top, "rev-parse", "--git-common-dir", check=True)
+            said = [git(top, "rev-parse", "--git-common-dir", check=True)]
         except RuntimeError as e:
             raise RuntimeError(f"nobody can tell whose code is in {as_typed(top)}: {e}") from None
-    return Path(top, said).resolve()
+    return Path(top, said[-1]).resolve()
 
 
 def from_elsewhere(top: Path) -> bool:
@@ -2425,13 +2439,15 @@ def at_home(*paths: Path) -> list:
                                "another one, and that one back")
         start = link.parent if (link := first_link(place)) else place  # what is behind a link has a path of its own
         for top in (above for above in (start, *start.parents) if os.path.lexists(above / ".git")):
+            if around_bare(top):
+                if any(same_folder(above, git_folder(top)) for above in (place, *place.parents)):
+                    break  # it is in the repository itself, and that is at home there
+                continue
             if not from_elsewhere(top):
                 if same_folder(git_folder(top), top / ".git"):
                     break
                 continue  # it is an empty folder, for example, and git has looked further up as well
             main = main_checkout(top)
-            if any(same_folder(above, main) for above in (place, *place.parents) if top in above.parents):
-                break  # it is in the folder of the bare repository itself, which the `.git` next to it leads to
             if not same_folder(main, top):
                 places += {main / place.relative_to(top)} - {*places}
                 break
@@ -2503,9 +2519,8 @@ def named_parts(root: Path, login: Login | None, logins: list) -> dict:
     def is_one(top: Path) -> bool:
         """Whether this is a checkout of the same repository. It knows that itself, wherever it is by now. If it is not
         there, or if the repository has moved, git still knows where it was."""
-        if os.path.lexists(top / ".git") and (said := fact(
-                top, "rev-parse", "--is-inside-work-tree", "--show-prefix", "--git-common-dir")):
-            has_files, further_up, folder = said.split("\n", 2)
+        if os.path.lexists(top / ".git") and (said := git_says(top)):
+            has_files, further_up, folder = said
             if not further_up:  # or git has found another repository there
                 return has_files == "true" and same_folder(Path(top, folder), common)
         return any(same_folder(top, place) for place in listed)
@@ -2562,17 +2577,16 @@ def all_have(login: Login, root: Path, logins: list, paths) -> None:
         folders[:] = [name for name in folders if name != ".git" and not leads_to(inside / name)]  # or a junction
         if not repository or inside == root:
             continue
-        if from_elsewhere(inside):
-            if fact(inside, "rev-parse", "--is-inside-work-tree") == "false":
-                continue  # it leads to a bare repository, so only the copies next to it have files
+        elsewhere = from_elsewhere(inside)
+        if not elsewhere and not os.path.isdir(inside / ".git" / "worktrees") or around_bare(inside):
+            continue  # it is at home here, and there are no copies of it. Or only those have files
+        if elsewhere:
             other = login_for(inside, logins, [path / inside.relative_to(root) for path in paths])
             if other != login:
                 whose = f"[login.{other.name}]" if other.name else "your normal login"
                 raise RuntimeError(f"{whose} pays for {as_typed(inside)}, and that is {why}. Run laststand for each "
                                    "project in there")
-            has_no_part(inside)
-        elif os.path.isdir(inside / ".git" / "worktrees"):  # it is at home here, but has copies elsewhere
-            has_no_part(inside)
+        has_no_part(inside)
 
 
 class NoStart(RuntimeError):
