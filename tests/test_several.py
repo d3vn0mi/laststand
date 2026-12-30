@@ -1017,15 +1017,17 @@ def test_an_outage_is_not_forgotten_if_the_run_breaks_off_at_the_same_time(tmp_p
     assert r["repositories"][0]["stop"].startswith("crashed: ")
 
 
-def test_a_limit_stands_whatever_ends_after_it(tmp_path, capsys, monkeypatch, turns):
-    """Two sessions are at work, and only one of them has come to it."""
+@pytest.mark.parametrize("result", [None, Result(False, error="claude exited 1", outage=True)])
+def test_a_limit_stands_whatever_ends_after_it(tmp_path, capsys, monkeypatch, turns, result):
+    """Two sessions are at work, and only one of them has come to it. That one can also end with an error of its own."""
     roots, first = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))], threading.Lock()
 
     def work(folder, prompt, live):
         if first.acquire(blocking=False):
             live.over = laststand.LIMIT
-        else:
-            assert until(lambda: live.stopped)
+            return result
+        assert until(lambda: live.stopped)
+        return None
     Team(monkeypatch, size=2, work=work)
     code, r, _ = ran(capsys, *roots, "-b", "2M", "--only", "todo", "-j", "2")
     assert code == 1 and [turn.name for turn in turns] == ["one"] and r["stop"] == laststand.LIMIT
