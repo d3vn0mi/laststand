@@ -466,7 +466,7 @@ def test_a_git_file_can_lead_to_a_repository_that_has_its_files_elsewhere(code, 
     sh(project, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "lib")
     shutil.copytree(project / "lib", project / "lib2")
     around = code / "around"
-    shutil.copytree(project / "lib", around / "lib")
+    shutil.copytree(project / "lib", around / "lib", ignore=shutil.ignore_patterns(".git"))
     write(around / "lib", ".git", f"gitdir: {project / '.git' / 'modules' / 'lib'}\n")
     ours(table("work", project / "lib"))
     assert who(capsys, project / "lib2") == who(capsys, around / "lib") == TEAM
