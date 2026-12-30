@@ -2585,8 +2585,8 @@ def all_have(login: Login, root: Path, logins: list, paths) -> None:
             is_not_in_here(folders_above(place)[-1] / part, other, folder)
     for other, folder in named_by_others(login, logins):
         is_not_in_here(folder, other, folder)
-    if checkout(root):
-        has_no_part(root)
+    if top := checkout(root):  # if this is next to a bare repository, git would tell us about that one in here
+        has_no_part(top)
     for place, folders, files in os.walk(root):
         inside, repository = Path(place), ".git" in files or ".git" in folders
         folders[:] = [name for name in folders if name != ".git" and not leads_to(inside / name)]  # or a junction

@@ -405,6 +405,16 @@ def test_a_bare_repository_is_at_home_where_it_is(code, capsys, states):
     write(mono, "all/notes/app.py", "x = 1\n" * 60)
     ours(table("work", mono / "all"))
     assert [who(capsys, copy / "all" / name) for name in ("main", "mine", "notes")] == [MAX, MAX, TEAM]
+    sh(mono, "worktree", "add", "-q", "--detach", str(code / "other"))
+    same, *parts = (root / "all" / "notes" / "client" for root in (copy, mono, code / "other"))
+    for folder in same, *parts:
+        write(folder, "app.py", "x = 1\n")
+    for part in parts:
+        ours(table("work", part))
+        assert who(capsys, same.parent).startswith(f"[login.work] names {part}, which {same} is a copy of, and ")
+    ours(table("work", copy / "all" / "main" / "src"))  # that is a part of what is in the bare one
+    write(same.parent, "src/app.py", "x = 1\n")
+    assert who(capsys, same.parent) == MAX
 
 
 @pytest.mark.parametrize("hidden", [".bare", ".git"])
