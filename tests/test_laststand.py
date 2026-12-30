@@ -995,19 +995,76 @@ def test_exit_code_says_whether_anything_was_delivered(repo, calib, monkeypatch)
 
 # ------------------------------------------------------------ who pays
 
+BEDROCK = {"loggedIn": True, "authMethod": "third_party", "apiProvider": "bedrock"}
+
+
 @pytest.mark.parametrize("auth,expected", [
     (PLAN_LOGIN, "paid by: your Claude max plan"),
     (KEY_LOGIN, "paid by: an API account, billed per token (key from ANTHROPIC_API_KEY)"),
-    ({"loggedIn": True, "authMethod": "third_party", "apiProvider": "bedrock"}, "paid by: your bedrock account"),
-    ({"loggedIn": True, "authMethod": "oauth_token", "apiProvider": "firstParty"}, "paid by: the account behind"),
+    ({**KEY_LOGIN, "apiKeySource": "/login managed key"}, "paid by: an API account, billed per token (key from /login "
+     "managed key). Your Claude plan is not used\n"),
+    ({**KEY_LOGIN, "authMethod": "api_key_helper", "apiKeySource": "apiKeyHelper"},
+     "paid by: an API account, billed per token (key from apiKeyHelper). Your Claude plan is not used\n"),
+    (BEDROCK, "paid by: your bedrock account"),
+    ({"loggedIn": True, "authMethod": "oauth_token", "apiProvider": "firstParty"},
+     "paid by: the account behind a token from an Anthropic profile or from settings, probably billed per token. Your "
+     "Claude plan is not used; "),
+    ({"loggedIn": True, "authMethod": "new"}, "paid by: unknown (`claude` calls it new)\n"),
     ("not json", "paid by: unknown"),
 ])
 def test_plan_says_who_pays_and_never_who_you_are(repo, monkeypatch, capsys, auth, expected):
+    for name in "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN":
+        monkeypatch.delenv(name, raising=False)
     answer_auth(monkeypatch, auth)
     assert laststand.main(["plan", str(repo), "-b", "2M"]) == 0
     out = capsys.readouterr()
     assert expected in out.out
     assert not any(v in out.out + out.err for v in IDENTITY.values())
+
+
+@pytest.mark.parametrize("late", ["--version", "status"])
+def test_a_claude_that_takes_too_long_to_say_who_pays_is_no_reason_to_stop(repo, monkeypatch, capsys, late):
+    answer_auth(monkeypatch, PLAN_LOGIN, late=late)
+    assert laststand.main(["plan", str(repo), "-b", "2M"]) == 0
+    assert "paid by: unknown (`claude" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"])
+def test_a_token_in_the_environment_can_be_that_of_a_plan_or_not(repo, monkeypatch, capsys, name):
+    monkeypatch.setenv(name, "made-up")
+    answer_auth(monkeypatch, {"loggedIn": True, "authMethod": "oauth_token", "apiProvider": "firstParty"})
+    assert laststand.main(["plan", str(repo), "-b", "2M"]) == 0
+    assert f"paid by: the account behind the token in {name}\n" in capsys.readouterr().out
+
+
+def test_what_stands_in_the_users_settings_of_claude_code_does_not_pay(repo, monkeypatch, capsys):
+    """No job reads them. So with Bedrock in there, the question named that, and the code went through the plan."""
+    answer_auth(monkeypatch, PLAN_LOGIN, by_settings=BEDROCK)
+    assert laststand.main(["plan", str(repo), "-b", "2M"]) == 0
+    assert "paid by: your Claude max plan\n" in capsys.readouterr().out
+    answer_auth(monkeypatch, {"loggedIn": False}, by_settings=KEY_LOGIN)
+    assert laststand.main(["run", str(repo), "-b", "2M", "-y"]) == 2
+    assert capsys.readouterr().err == (
+        "error: `claude` is only logged in by your own settings of it (`env` or `apiKeyHelper`), and no job reads "
+        "those. Set the same in the environment, or give the jobs a file with it: LASTSTAND_CLAUDE_ARGS='--settings "
+        "~/FILE'\n")
+
+
+@pytest.mark.parametrize("extra, passed", [
+    ("", []), ("--effort low --add-dir x", []), ("--effort low --settings '{}' --add-dir x", ["--settings={}"])])
+def test_who_pays_is_asked_with_the_settings_that_the_jobs_get(repo, monkeypatch, capsys, extra, passed):
+    """For a key that a script gives out, that is the way. Other options do not matter, and one that takes a list would
+    take `auth status` as well. That can start a session."""
+    asked = []
+
+    def cli(args, timeout=30):
+        asked.append(args)
+        said = "2.1.358 (Claude Code)" if args == ["--version"] else json.dumps(KEY_LOGIN)
+        return subprocess.CompletedProcess(args, 0, said, "")
+    monkeypatch.setattr(laststand, "claude_cli", cli)
+    monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", extra)
+    assert laststand.main(["plan", str(repo), "-b", "2M"]) == 0 and "paid by: an API account" in capsys.readouterr().out
+    assert asked == [["--version"], ["--restricted", *passed, "auth", "status"]]
 
 
 def test_the_prompt_names_the_payer(repo, monkeypatch):
@@ -1020,8 +1077,9 @@ def test_the_prompt_names_the_payer(repo, monkeypatch):
 
 
 @pytest.mark.parametrize("auth,version,message", [
-    ({"loggedIn": False}, "2.1.358 (Claude Code)", "not logged in"),
+    ({"loggedIn": False}, "2.1.358 (Claude Code)", "claude is not logged in: run `claude` once to log in\n"),
     (PLAN_LOGIN, "2.1.247 (Claude Code)", "2.1.248 or later"),
+    ("", "2.1.247 (Claude Code)", "2.1.248 or later"),  # it does not know the option, and has no answer
 ])
 def test_run_refuses_before_spending_when_no_job_could_start(repo, monkeypatch, capsys, auth, version, message):
     answer_auth(monkeypatch, auth, version)
