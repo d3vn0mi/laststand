@@ -277,9 +277,10 @@ client in a project of their own.
 **All places of the code count.** It would be simpler to look only at where a folder really is. But whoever has put a
 link into `~/work`, or has made a copy of a repository in `~/work` somewhere else, expects that both are work as well.
 So each link on the way counts, the folder at its end, and the repository that a copy comes from. If they disagree,
-nobody pays. The same goes if git cannot answer: that is not the same as a folder without git. What nobody has gone
-through does not count, such as a link that somebody else could have taken to the same folder. To find those, laststand
-would have to look through the whole disk.
+nobody pays. The same goes if git cannot answer: that is not the same as a folder without git. A git folder that is
+kept apart from its files has all of the code as well. But few people think of that as a place of their code, so it
+only counts if no other place does. What nobody has gone through does not count, such as a link that somebody else could
+have taken to the same folder. To find those, laststand would have to look through the whole disk.
 
 **A login has one name.** With two, it would go on under the second one once it has come to its limit under the first
 one. So two tables cannot have the same folder, and one for the folder of the normal login gives that a name.

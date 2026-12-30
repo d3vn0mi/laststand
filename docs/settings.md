@@ -200,6 +200,7 @@ The same code can have several places, and all of them count, also if only one i
 - **A copy** made with `git worktree` belongs to its own place, and to that of the repository that it comes from. The
   repository does not belong to the place of its copies. If git cannot say where a copy comes from, because the
   repository has moved for example, laststand leaves it out.
+- **A git folder** that you keep apart from the files only counts if no login is there for those.
 - If these places are there for different logins, laststand leaves the repository out, and names both. Then name the
   folder itself, because nothing is closer. For a copy, name the repository as well, for the same login.
 
@@ -207,8 +208,9 @@ Each session sees all of a repository. So all of that needs the same login:
 
 - **A folder in a repository** cannot have another login than the rest. Then laststand leaves the repository out and
   says so, also if you have named that folder in a copy. Another repository in there can have one, such as a submodule,
-  and so can a folder that git has nothing of, such as an ignored one: no job sees those. If a folder has moved out,
-  and the last commits still have its code, a review leaves that out.
+  and so can a folder that git ignores: no job sees those.
+- **If a folder has moved out of a repository**, name its old place as well, as long as the last commits there have its
+  code. Only then can a review of them leave that out, and the plan says so. laststand cannot know that it has moved.
 - **Without git, or before the first commit, jobs work right in your folder**, and see all that is in there, also other
   repositories.
 

@@ -128,6 +128,8 @@ credits you unless you prefer not to be named.
 - What you pass to Claude Code yourself through `LASTSTAND_CLAUDE_ARGS`.
 - A repository that you have not named for a login. It goes through the normal one. That can be a second clone of one
   that you have named, or a folder that a link or a mount in a named one leads to, if you go there another way.
+- The code of a folder that has moved out of a repository, if you no longer name its old place there. The last commits
+  still have it, and a review shows those.
 - A copy that git does not know as one: made by hand or by another tool, or in another repository while its own has
   moved away. Its files are like all others in the folder that they are in.
 - What takes the place of your normal login if that ends during a run. If you have saved a sign-in for an API account,

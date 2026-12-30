@@ -870,6 +870,7 @@ class RepoScan:
     targets: dict = field(default_factory=dict)  # kind that a settings file describes -> what its jobs are about
     diff: str | None = None  # what there is to review, once somebody has asked
     apart: list = field(default_factory=list)  # folders that another login is there for: no prompt has code of theirs
+    left_out: dict = field(default_factory=dict)  # what `diff` does without for that -> how to tell git
 
     @property
     def code(self):
@@ -1533,18 +1534,20 @@ class Past:
         return int(git(self.s.root, "rev-list", "--count", *new, "--", check=True)), new
 
 
-def leave_out(s: RepoScan, which: list) -> list:
-    """How to tell git not to show what another login is there for in the last commits. They can spell that in another
-    way than the user, and git only knows capitals of ASCII. If some commits are left out, older ones take their place:
-    so this looks until it finds nothing new."""
-    parts, out, new = {one_spelling(part) for part in s.apart}, set(), {""}
-    while parts and new:
+def leave_out(s: RepoScan, which: list) -> dict:
+    """What another login is there for in the last commits -> how to tell git not to show it. They can spell that in
+    another way than the user, and git only knows capitals of ASCII. If some commits are left out, older ones take their
+    place: so this looks until it finds nothing new."""
+    parts, out = {one_spelling(part) for part in s.apart}, {}
+    while parts:
         said = git(s.root, "-c", "diff.relative=false", "log", "--name-only", "--no-renames", "-z", "--format=", "-10",
-                   *which, *NO_SECRETS, *out, check=True)
+                   *which, *NO_SECRETS, *out.values(), check=True)
         names = {start for name in said.split("\0") for start in itertools.accumulate(name.split("/"), "{}/{}".format)}
-        new = {f":(exclude,top,literal){name}" for name in names if one_spelling(name) in parts} - out
+        new = {name: f":(exclude,top,literal){name}" for name in names - {*out} if one_spelling(name) in parts}
+        if not new:
+            break
         out |= new
-    return [*out]
+    return out
 
 
 def build_tasks(s: RepoScan, custom=(), custom_write=(), per_kind: int = 5, commits: int = MAX_COMMITS,
@@ -1612,8 +1615,9 @@ def build_tasks(s: RepoScan, custom=(), custom_write=(), per_kind: int = 5, comm
         # Report jobs cannot run git, so the diff travels inside the prompt.
         new, which = (0, []) if s.dirty else past.new_commits(job_id("review", "recent"))
         if s.diff is None:
+            s.left_out = {} if s.dirty else leave_out(s, which)
             s.diff = uncommitted(s.root) if s.dirty else git_top(
-                s.root, DIFF_LIMIT, "log", *PLAIN_DIFF, "-p", "-10", "-D", *which, *NO_SECRETS, *leave_out(s, which))
+                s.root, DIFF_LIMIT, "log", *PLAIN_DIFF, "-p", "-10", "-D", *which, *NO_SECRETS, *s.left_out.values())
         if s.dirty:
             what, signal, state, about = "uncommitted changes", 1.5, "before", {}
             key = f"dirty {hashlib.sha1(s.diff.encode()).hexdigest()}"  # so each state of them is reviewed once
@@ -2303,8 +2307,11 @@ class Login:
     @property
     def gone(self) -> str:
         """If a name is wrong, another login pays for what was meant. That must not go unnoticed."""
-        missing = [as_typed(folder) for folder in self.repos if not os.path.isdir(folder)]
-        return f"[login.{self.name}] names what is not there: {some(missing)}" if missing else ""
+        missing = [folder for folder in self.repos if not os.path.isdir(folder)]
+        said = f"[login.{self.name}] names what is not there: {some([*map(as_typed, missing)])}"
+        if any(map(checkout, missing)):
+            said += ". If that has moved out of a repository, name both places as long as its last commits have it"
+        return said if missing else ""
 
 
 def same_folder(one: Path, other: Path) -> bool:
@@ -2334,14 +2341,9 @@ def first_link(path: Path) -> Path | None:
     return next((above for above in (*reversed(path.parents), path) if leads_to(above)), None)
 
 
-def as_reached(name: str) -> list:
-    """All paths of a folder that somebody goes through who types this: first what is typed, then the same with its
-    first link replaced by where that leads, and so on. The system does not remember those. But a link in ~/work belongs
-    to what is in ~/work, wherever it leads, and so does a link to that one."""
-    path, places = Path(name), []
-    if not path.is_absolute():
-        here = Path(os.environ.get("PWD", ""))  # the shell knows. Or nobody has told it that this is another one now
-        path = (here if here.is_absolute() and same_folder(here, Path.cwd()) else Path.cwd()) / path
+def link_by_link(path: Path) -> list:
+    """This path, then the same with its first link replaced by where that leads, and so on."""
+    places = []
     for _ in range(100):  # one can lead to itself, or further into itself. No system follows that many
         place, rest = Path(path.anchor), list(path.parts[1:])
         # Behind a link, `..` is the folder around the one that it leads to. For Windows, it undoes the name before it.
@@ -2354,6 +2356,18 @@ def as_reached(name: str) -> list:
             break
         path = Path(link.parent, leads_to(link), place.relative_to(link), *rest)
     return places
+
+
+def as_reached(name: str) -> list:
+    """All paths of a folder that somebody goes through who types this. The system does not remember those. But a link
+    in ~/work belongs to what is in ~/work, wherever it leads, and so does a link to that one."""
+    path = Path(name)
+    if not path.is_absolute():
+        here = Path(os.environ.get("PWD", ""))  # the shell knows. Or nobody has told it that this is another one now
+        path = (here if here.is_absolute() and same_folder(here, Path.cwd()) else Path.cwd()) / path
+    # For a shell, `cd ../lib` always undoes the name before it. If that leads to the same folder, it is a way as well.
+    short = Path(os.path.normpath(path))
+    return link_by_link(path) + (link_by_link(short) if short != path and same_folder(short, path) else [])
 
 
 def checkout(folder: Path) -> Path | None:
@@ -2386,9 +2400,9 @@ def main_checkout(top: Path) -> Path:
     # A submodule has its git folder in that of the project around it. Asked in a copy, git may not say where it is.
     if place := fact(top, f"--git-dir={common}", "config", "core.worktree"):
         return Path(common, place).resolve()
-    if common.name == ".git":  # or somebody only keeps that there. Then none of the files is next to it
-        names = fact(common.parent, "ls-files", "-z").split("\0")[:-1]
-        if not names or any(os.path.lexists(common.parent / name) for name in names):
+    if common.name == ".git":  # or somebody only keeps that there. Then most of the files are not next to it
+        tags = [entry[:1] for entry in fact(common.parent, "ls-files", "-t", "-c", "-d", "-z").split("\0")]
+        if "H" not in tags or tags.count("R") * 2 < tags.count("H"):  # R: gone. S: a sparse checkout does without it
             return common.parent
     if fact(top, f"--git-dir={common}", "config", "--type=bool", "core.bare") == "true":
         return common
@@ -2442,8 +2456,8 @@ def login_for(root: Path, logins: list, paths=(), copied: bool = True) -> Login:
         """The folder that has all of it, as somebody gets there. But a link to a part of it says where that link is."""
         above = ((path, *path.parents)[depth:] or [path])[0]
         return above if same_folder(above, whole) else path
-    found: dict = {}
-    for place in at_home(*map(for_all, paths), whole):
+    ways, found = [for_all(path) for path in paths], {}
+    for place in at_home(*ways, whole):
         if login := login_of(place, logins):
             found.setdefault(login, place)
     if len(found) > 1:
@@ -2452,7 +2466,8 @@ def login_for(root: Path, logins: list, paths=(), copied: bool = True) -> Login:
             + ". It is the same code, so both would have to be the same one")
     top = checkout(root)  # its git folder has all of the code as well, and can be anywhere
     kept = [git_folder(top)] if top else []
-    own = next(filter(None, (login_of(place, logins) for place in at_home(whole) + kept)), logins[0])
+    ways = [way for way in ways if same_folder(way, whole)]
+    own = next(filter(None, (login_of(place, logins) for place in at_home(*ways, whole) + kept)), logins[0])
     login = next(iter(found), own)
     if not copied:
         all_have(login, root, logins, paths)
@@ -2478,12 +2493,21 @@ def named_parts(root: Path, login: Login | None, logins: list) -> dict:
     if not (named := named_by_others(login, logins)):
         return {}
     whole, found = folders_above(root)[-1], {}
-    listed = fact(whole, "worktree", "list", "--porcelain").splitlines()
-    checkouts = [*at_home(whole), *(Path(line[9:]) for line in listed if line.startswith("worktree "))]
+    homes, common = at_home(whole), git_folder(whole)
+    listed = [Path(line[9:]) for line in fact(whole, "worktree", "list", "--porcelain").splitlines()
+              if line.startswith("worktree ")]
+
+    def is_one(top: Path) -> bool:
+        """Whether this is a checkout of the same repository. It knows that itself, wherever it is by now. If it is not
+        there, or if the repository has moved, git still knows where it was."""
+        if os.path.lexists(top / ".git") and not fact(top, "rev-parse", "--show-prefix") and (
+                said := fact(top, "rev-parse", "--git-common-dir")):
+            return same_folder(Path(top, said), common)
+        return any(same_folder(top, place) for place in listed)
     for other, folder in named:
         for part in as_reached(str(folder)):  # a link can be where it was before somebody has moved it out
             for above in part.parents:
-                if any(same_folder(above, top) for top in checkouts):
+                if any(same_folder(above, top) for top in homes) or is_one(above):
                     found.setdefault(part.relative_to(above).as_posix(), (other, folder))
     return found
 
@@ -2510,22 +2534,38 @@ def all_have(login: Login, root: Path, logins: list, paths) -> None:
     """A RuntimeError if anything in this folder has another login."""
     why = (f"only a part of {as_typed(root)}. Jobs would work right in there, because git knows no commit of it, and "
            "see all of it")
+
+    def is_not_in_here(place: Path, other: Login, folder: Path) -> None:
+        """Without a file, there is no code. And what is behind a link is not in here: no job gets there."""
+        there = Path(os.path.realpath(place))
+        if any(same_folder(above, root) for above in there.parents) and (
+                os.path.isfile(there) or any(files for *_, files in os.walk(there))):
+            copy = "" if place == folder else f"which {as_typed(place)} is a copy of, "
+            raise RuntimeError(f"[login.{other.name}] names {as_typed(folder)}, {copy}and that is {why}. Name all of "
+                               "it, or run laststand for each project in there")
+
+    def has_no_part(place: Path) -> None:
+        """Of what is named in another copy of this repository. git may ignore that here, but it is on the disk."""
+        for part, (other, folder) in named_parts(place, login, logins).items():
+            is_not_in_here(folders_above(place)[-1] / part, other, folder)
     for other, folder in named_by_others(login, logins):
-        part = Path(os.path.realpath(folder))
-        if part.exists() and any(same_folder(above, root) for above in part.parents):
-            raise RuntimeError(f"[login.{other.name}] names {as_typed(folder)}, and that is {why}. Name all of it, or "
-                               "run laststand for each project in there")
+        is_not_in_here(folder, other, folder)
+    if checkout(root):
+        has_no_part(root)
     for place, folders, files in os.walk(root):
-        # With such a folder, a repository is at home here. With a file or a link, it can come from anywhere.
-        elsewhere = ".git" in files or ".git" in folders and leads_to(Path(place, ".git"))
-        # No link leads a job out of the folder. For Python, a junction is none, and it can lead around in circles.
-        folders[:] = [name for name in folders if name != ".git" and not leads_to(Path(place, name))]
-        if elsewhere and (inside := Path(place)) != root:
+        inside, repository = Path(place), ".git" in files or ".git" in folders
+        folders[:] = [name for name in folders if name != ".git" and not leads_to(inside / name)]  # or a junction
+        if not repository or inside == root:
+            continue
+        if from_elsewhere(inside):
             other = login_for(inside, logins, [path / inside.relative_to(root) for path in paths])
             if other != login:
                 whose = f"[login.{other.name}]" if other.name else "your normal login"
                 raise RuntimeError(f"{whose} pays for {as_typed(inside)}, and that is {why}. Run laststand for each "
                                    "project in there")
+            has_no_part(inside)
+        elif os.path.isdir(inside / ".git" / "worktrees"):  # it is at home here, but has copies elsewhere
+            has_no_part(inside)
 
 
 class NoStart(RuntimeError):
@@ -5436,6 +5476,9 @@ class Plan:
         if s.dirty:
             self.notes.append("jobs work on a copy of your last commit. They do not see your uncommitted changes in "
                               f"{many(len(s.dirty), 'file')}, and leave them alone")
+        if s.left_out and any(t.kind == "review" for t in tasks):
+            left_out = some(sorted(s.left_out))
+            self.notes.append(f"the review leaves out {left_out}, because another login is there for that")
         self.notes += [f"not offered again, unless you say --again: {line}" for line in past.not_offered()]
         if not tasks:
             why = ("nothing new to do here" if past.skipped else

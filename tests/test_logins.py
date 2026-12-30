@@ -418,6 +418,26 @@ def test_a_part_counts_wherever_git_has_it(code, capsys, states):
     assert who(capsys, mono).startswith(only_a_part(new))
 
 
+def test_a_part_counts_in_a_copy_wherever_that_is_by_now(code, capsys, states):
+    """git only knows where it was when somebody has made it. The copy itself still knows where it comes from."""
+    mono, copy, moved = a_repo(code, "mono", **{"client/app.py": "x = 1\n"}), code / "copy", code / "moved"
+    sh(mono, "worktree", "add", "-q", str(copy))
+    ours(table("work", copy / "client"))
+    assert who(capsys, mono).startswith(only_a_part(copy / "client"))
+    copy.rename(moved)
+    assert who(capsys, mono).startswith(only_a_part(copy / "client"))  # nobody can ask that one
+    ours(table("work", moved / "client"))
+    assert who(capsys, mono).startswith(only_a_part(moved / "client"))
+    a_repo(code, "copy", **{"client/app.py": "x = 1\n"})
+    ours(table("work", copy / "client"))
+    assert who(capsys, mono) == MAX  # another repository is there now
+    moved.rename(code / "away")
+    copy.rename(code / "other")
+    (code / "away").rename(copy)
+    mono.rename(code / "mono-2")  # then the copy cannot tell
+    assert who(capsys, code / "mono-2").startswith(only_a_part(copy / "client"))
+
+
 def test_a_part_that_is_gone_can_be_spelt_in_another_way(code, capsys, states):
     """As long as it is there, the disk says whether that is the same."""
     mono = a_repo(code, "mono", **{"Client/caf\u00e9/app.py": "x = 1\n"})
@@ -436,7 +456,7 @@ def reviewed(capsys, monkeypatch, states):
     def review(root):
         prompts.clear()
         assert call(capsys, "run", root, "-b", "2M", "--yes", "--no-smart", "--only", "review", "--again")[0] == 0
-        return sorted({*re.findall(r"^\+(\w+) = 1$", prompts[0], re.M)} - {"x"})
+        return sorted({*re.findall(r"^[+-](\w+) = 1$", prompts[0], re.M)} - {"x"})
     return review
 
 
@@ -473,7 +493,7 @@ def test_a_review_goes_on_with_older_commits_and_looks_at_those_as_well(code, re
     write(mono, "ours.py", "ours = 1\n")
     sh(mono, "add", "-A")
     sh(mono, "commit", "-q", "-m", "moved out")
-    assert reviewed(mono) == ["ours", *(f"theirs{n}" for n in range(1, 10))]
+    assert reviewed(mono) == ["ours", *(f"theirs{n}" for n in range(10))]
     ours(table("work", mono / "client"))
     assert reviewed(mono) == ["ours"]
 
@@ -490,6 +510,55 @@ def test_a_review_of_a_folder_goes_back_further_than_one_of_all(code, reviewed):
     assert reviewed(mono / "src") == ["theirs"]
     ours(table("work", mono / "src" / "client"))
     assert reviewed(mono / "src") == []
+
+
+@pytest.mark.parametrize("later, on_top", [("notes.md", 6), (".env", 11)])
+def test_a_review_looks_as_far_back_as_it_shows(code, reviewed, later, on_top):
+    """Commits that it shows nothing of do not count."""
+    mono = a_repo(code, "mono", **{"client/app.py": "theirs = 1\n"})
+    sh(mono, "rm", "-r", "-q", "client")
+    sh(mono, "commit", "-q", "-m", "moved out")
+    for n in range(on_top):
+        write(mono, later, f"{n}\n")
+        sh(mono, "add", "-A")
+        sh(mono, "commit", "-q", "-m", f"later {n}")
+    assert reviewed(mono) == ["theirs"]
+    ours(table("work", mono / "client"))
+    assert reviewed(mono) == []
+
+
+def test_a_review_does_not_say_where_a_file_has_come_from(code, reviewed):
+    """git shows it as moved. Then the lines that it has lost on the way are in there as well."""
+    mono = a_repo(code, "mono", **{"client/app.py": "ours = 1\n" * 20 + "theirs = 1\n"})
+    for n in range(10):
+        write(mono, "notes.md", f"{n}\n")
+        sh(mono, "add", "-A")
+        sh(mono, "commit", "-q", "-m", f"note {n}")
+    sh(mono, "mv", "client/app.py", "src/moved.py")
+    write(mono, "src/moved.py", "ours = 1\n" * 20)
+    sh(mono, "commit", "-q", "-a", "-m", "moved within")
+    assert reviewed(mono) == ["theirs"]
+    ours(table("work", mono / "client"))
+    assert reviewed(mono) == ["ours"]
+
+
+def test_what_has_moved_out_is_named_in_both_places(code, capsys, reviewed):
+    """The old name keeps the last commits apart. Nobody should take that for a mistake, and nobody else can know."""
+    mono, client = a_repo(code, "mono", **{"client/app.py": "theirs = 1\n"}), code / "work" / "client"
+    (mono / "client").rename(client)
+    sh(mono, "commit", "-q", "-a", "-m", "it has moved out")
+
+    def notes(root):
+        return planned(capsys, root, "-b", "2M", "--again")[1]["notes"]
+    left_out = "the review leaves out client, because another login is there for that"
+    ours(table("work", code / "work"))
+    assert reviewed(mono) == ["theirs"] and left_out not in notes(mono)
+    ours(table("work", code / "work", mono / "client"))
+    assert reviewed(mono) == [] and left_out in notes(mono) and left_out not in notes(a_repo(code, "shop"))
+    assert (f"[login.work] names what is not there: {mono / 'client'}. If that has moved out of a repository, name "
+            "both places as long as its last commits have it") in notes(mono)
+    write(mono, "new.py", "x = 1\n")
+    assert left_out not in notes(mono)  # it reviews what has changed since
 
 
 @pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
@@ -589,13 +658,35 @@ def test_each_link_on_the_way_counts(code, capsys, monkeypatch, states):
     ours(table("work", work))
     for typed in "again", "again/src", "short", "inside", "inside/..", "all/client", "work/client/src/..", "plain":
         assert who(capsys, f"{code}/{typed}") == TEAM, typed
-    assert who(capsys, f"{code}/work/client/../client") == MAX  # that leads out of ~/work first
+    assert who(capsys, f"{code}/work/client/../client") == TEAM
+    (work / "deep").mkdir()
+    (work / "deep" / "client").symlink_to(client, target_is_directory=True)
+    (code / "deep").symlink_to(work / "deep", target_is_directory=True)
+    for n in range(1, 6):  # the last one of these is in ~/work
+        (code / f"link{n}").symlink_to(code / f"link{n + 1}" if n < 5 else work / "client", target_is_directory=True)
+    assert who(capsys, code / "deep" / "client") == who(capsys, code / "link1") == TEAM
     monkeypatch.chdir(work / "client" / "src")
     monkeypatch.setenv("PWD", str(work / "client" / "src"))
     assert who(capsys, "..") == who(capsys, "../src/..") == TEAM
     monkeypatch.chdir(code / "inside")
     monkeypatch.setenv("PWD", str(code / "inside"))
     assert who(capsys) == who(capsys, "..") == TEAM
+
+
+@pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
+def test_the_way_to_a_neighbour_counts_as_a_shell_goes_it(code, capsys, monkeypatch, states):
+    """For `cd ../lib`, that is another link in ~/work. For the system, `..` leads out of the folder behind the link."""
+    links = [code / "work" / name for name in ("shop", "lib")]
+    for link in links:
+        link.symlink_to(a_repo(code / "disk", link.name), target_is_directory=True)
+    ours(table("work", code / "work"))
+    monkeypatch.chdir(links[0])
+    monkeypatch.setenv("PWD", str(links[0]))
+    assert who(capsys, "../lib") == who(capsys, "../lib/src") == who(capsys, f"{links[0]}/../lib") == TEAM
+    links[1].unlink()
+    assert who(capsys, "../lib") == MAX  # there is only one way now
+    a_repo(code / "work", "lib")
+    assert who(capsys, "../lib") == MAX  # and that one leads somewhere else
 
 
 @pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
@@ -653,6 +744,17 @@ def test_a_link_to_a_part_names_no_more_than_what_it_is_in(code, capsys, states)
 
 
 @pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
+@pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
+def test_a_link_to_all_of_it_names_all_of_it(code, capsys, states):
+    mono, link = a_repo(code, "mono", **{"client/app.py": "x = 1\n"}), code / "work" / "mono"
+    link.symlink_to(mono, target_is_directory=True)
+    ours(table("work", code / "work", mono / "client"))
+    assert who(capsys, link) == who(capsys, link / "src") == TEAM
+    assert who(capsys, mono).startswith(only_a_part(mono / "client"))
+    ours(table("work", code / "work") + table("me", mono / "client"))
+    assert who(capsys, link).startswith(only_a_part(mono / "client", "me"))
+
+
 @pytest.mark.parametrize("pwd", [None, "", "relative", "/nowhere", "/"])
 def test_only_a_true_word_of_the_shell_counts(code, capsys, monkeypatch, states, pwd):
     client, here = a_repo(code / "disk", "client"), code / "work" / "clients"
@@ -759,9 +861,9 @@ def test_where_a_copy_comes_from_can_be_unknown(code, capsys, states):
 
 def test_a_git_folder_says_nothing_about_what_happens_to_be_next_to_it(code, capsys, states):
     """Usually the repository is around it. But it can be kept elsewhere under the same name."""
-    shop, gits, copy = a_repo(code / "work", "shop"), code / "gits", code / "copy"
+    shop, gits, copy = a_repo(code / "work", "shop", **{"notes.md": "Theirs.\n"}), code / "gits", code / "copy"
     gits.mkdir()
-    write(gits, "notes.md", "Mine.\n")
+    write(gits, "notes.md", "Mine.\n")  # many have a file of that name
     sh(shop, "init", "-q", f"--separate-git-dir={gits / '.git'}")
     sh(shop, "worktree", "add", "-q", str(copy))
     ours(table("work", code / "work") + table("me", code / "private"))
@@ -873,6 +975,44 @@ def test_a_copy_of_another_repository_is_a_part_of_the_folder_as_well(code, caps
         sh(shop, "worktree", "add", "-q", "--detach", str(around / "copy"))
         assert who(capsys, plain).startswith(f"[login.work] pays for {around / 'copy'}, and that is only a part of ")
         sh(shop, "worktree", "remove", str(around / "copy"))
+
+
+def test_a_part_that_is_named_in_another_copy_is_in_the_folder_as_well(code, capsys, states):
+    """git need not have it: the sessions see all that is on the disk."""
+    plain, fix, mono = code / "plain", code / "fix", a_repo(code, "mono", **{".gitignore": "client/\n"})
+    shop = a_repo(plain, "shop", **{"client/app.py": "x = 1\n", "old/app.py": "x = 1\n"})
+    sh(shop, "worktree", "add", "-q", str(fix))
+
+    def said(named, there, root=plain):
+        return f"[login.work] names {named}, which {there} is a copy of, and that is only a part of {root}. {NO_COPY}. "
+    ours(table("work", fix / "client"))
+    assert who(capsys, plain).startswith(said(fix / "client", shop / "client"))
+    ours(table("work", fix / "old", plain / "new"))
+    sh(shop, "rm", "-r", "-q", "old")
+    assert who(capsys, plain) == MAX  # it is no longer there
+    for folder in shop / "old", plain / "new":  # such as a submodule that nobody has checked out
+        folder.mkdir()
+    assert who(capsys, plain) == MAX
+    copy = plain / "some" / "copy"
+    sh(mono, "worktree", "add", "-q", str(copy))
+    ours(table("work", mono / "client"))
+    assert who(capsys, plain) == who(capsys, copy) == MAX
+    for root in mono, copy:
+        write(root, "client/app.py", "x = 1\n" * 60)
+    assert who(capsys, plain).startswith(said(mono / "client", copy / "client"))
+    assert (who(capsys, copy), who(capsys, copy / "client")) == (MAX, TEAM)
+    for root in mono, copy:
+        write(root, "client/one/app.py", "x = 1\n")
+    ours(table("work", mono / "client" / "one"))  # and if the folder is itself in a copy
+    assert who(capsys, copy / "client").startswith(
+        said(mono / "client" / "one", copy / "client" / "one", copy / "client"))
+
+
+def test_a_closed_folder_somewhere_else_changes_nothing(code, capsys, closed, states):
+    """Nor one on a server that does not answer."""
+    write(code / "plain", "app.py", "x = 1\n" * 60)
+    ours(table("work", closed(code / "closed") / "client"))
+    assert who(capsys, code / "plain") == MAX
 
 
 @pytest.mark.skipif(not laststand.WINDOWS, reason="only Windows has those")
