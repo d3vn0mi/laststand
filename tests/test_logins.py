@@ -444,7 +444,7 @@ def test_a_review_of_earlier_commits_leaves_out_what_has_moved_out_since(code, r
     """They still have the code that somebody has named for another login. There, the disk no longer says how it is
     spelt, and git only knows capitals of ASCII."""
     mono = a_repo(code, "mono", **{"src/Client[1]/app.py": "theirs = 1\n", "src/\u00c9t\u00e9/app.py": "summer = 1\n"})
-    write(mono, "src/Client-1/app.py", "ours = 1\n")
+    write(mono, "src/Client1/app.py", "ours = 1\n")  # which a pattern of that name would find
     sh(mono, "add", "-A")
     sh(mono, "commit", "-q", "-m", "another one")
     sh(mono, "rm", "-r", "-q", "src/Client[1]", "src/\u00c9t\u00e9")
@@ -498,6 +498,10 @@ def test_a_link_can_be_where_a_part_was(code, capsys, reviewed):
     mono, client = a_repo(code, "mono", **{"client/app.py": "theirs = 1\n"}), code / "disk" / "client"
     client.parent.mkdir()
     (mono / "client").rename(client)
+    shop = a_repo(code, "shop")
+    (shop / "client").symlink_to(client, target_is_directory=True)  # a new one, that git does not have yet
+    ours(table("work", shop / "client"))
+    assert who(capsys, shop) == MAX and who(capsys, shop / "client") == TEAM
     (mono / "client").symlink_to(client, target_is_directory=True)
     ours(table("work", mono / "client"))
     assert who(capsys, mono).startswith(only_a_part(mono / "client"))
@@ -530,6 +534,9 @@ def test_what_git_ignores_is_no_part_of_the_repository(code):
     write(copy, "notes/app.py", "x = 1\n" * 60)
     assert (pays(copy), pays(copy / "notes")) == ("work", "me")  # it is the same there
     (copy / "notes" / ".git").mkdir()  # git takes no notice of that
+    laststand.FACTS.clear()
+    assert pays(copy / "notes") == "me"
+    write(copy, "notes/.git/description", "Something was here once.\n")  # nor of that
     laststand.FACTS.clear()
     assert pays(copy / "notes") == "me"
 
@@ -592,6 +599,26 @@ def test_each_link_on_the_way_counts(code, capsys, monkeypatch, states):
 
 
 @pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
+def test_a_link_in_a_copy_is_one_in_the_repository(code, capsys, states):
+    """That is where somebody has put it."""
+    lib, shop, copy = a_repo(code / "disk", "lib"), a_repo(code / "work", "shop"), code / "copy"
+    (shop / "lib").symlink_to(lib, target_is_directory=True)
+    sh(shop, "add", "-A")
+    sh(shop, "commit", "-q", "-m", "lib")
+    sh(shop, "worktree", "add", "-q", str(copy))
+    ours(table("work", code / "work"))
+    assert who(capsys, shop / "lib") == who(capsys, copy / "lib") == TEAM and who(capsys, lib) == MAX
+
+
+def test_a_folder_also_counts_by_its_true_path(code):
+    """Windows can show it under another letter as well, and no link says so."""
+    shop = a_repo(code / "work", "shop")
+    ours(table("work", code / "work") + table("me", code / "mapped"))
+    with pytest.raises(RuntimeError, match="two logins could pay for it: "):
+        laststand.login_for(shop, laststand.own_logins(), [code / "mapped" / "shop"])
+
+
+@pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
 def test_a_link_that_leads_into_itself_comes_to_an_end(code, capsys):
     for name, to in ("itself", "itself"), ("further", "further/in"), ("one", "two"), ("two", "one"):
         (code / name).symlink_to(to)
@@ -607,8 +634,13 @@ def test_a_link_to_a_part_names_no_more_than_what_it_is_in(code, capsys, states)
     link, across = code / "work" / "client", mono / "client" / "deep" / "across"
     link.symlink_to(mono / "client", target_is_directory=True)
     across.symlink_to(mono / "src", target_is_directory=True)
+    deep = code / "work" / "deep"
+    deep.symlink_to(mono / "client" / "deep", target_is_directory=True)
     ours(table("work", code / "work"))
     assert who(capsys, link) == who(capsys, link / "deep") == TEAM and who(capsys, mono / "client") == MAX
+    assert who(capsys, deep) == TEAM
+    ours(table("work", mono / "client") + table("me", mono))
+    assert who(capsys, mono / "client").startswith(only_a_part(mono / "client"))
     ours(table("work", mono / "client"))
     assert who(capsys, link).startswith(only_a_part(mono / "client"))
     assert who(capsys, across).startswith(only_a_part(mono / "client"))
@@ -712,7 +744,7 @@ def test_where_a_copy_comes_from_can_be_unknown(code, capsys, states):
     (code / "gits").mkdir()
     sh(shop, "init", "-q", f"--separate-git-dir={code / 'gits' / 'shop.git'}")
     sh(shop, "worktree", "add", "-q", str(copy))
-    ours(table("work", shop))
+    ours(table("work", shop, shop / "src"))  # all of it has this login
     assert who(capsys, shop) == TEAM
     said = who(capsys, copy)
     assert said.startswith(f"nobody can tell where the repository is that {copy} comes from: ")
@@ -1016,6 +1048,14 @@ def test_nobody_is_asked_about_a_folder_that_is_not_there(tmp_path, capsys, star
     quote = '"' if laststand.WINDOWS else "'"
     said = f" with CLAUDE_CONFIG_DIR={quote}{tmp_path.as_posix()}/claude work{quote}\n"
     assert call(capsys, "run", shop, "-b", "2M", "--yes")[2].endswith(said)  # so that it can be copied
+
+
+def test_nobody_is_asked_about_a_folder_that_nobody_can_get_to(tmp_path, capsys, started, closed):
+    shop = a_repo(tmp_path, "shop")
+    ours(table("work", shop, folder=closed(tmp_path / "closed") / "claude"))
+    code, out, err = call(capsys, "run", shop, "-b", "2M", "--yes")
+    assert (code, out) == (2, "") and err.startswith("error: nobody is logged in for [login.work]. ")
+    assert started() == []
 
 
 @pytest.mark.parametrize("who, said", [
