@@ -2387,11 +2387,16 @@ def only_copies(common: Path) -> bool:
     return is_bare(common) and not os.path.exists(common / "index")
 
 
+def is_main(top: Path, common: Path) -> bool:
+    """Whether git has all about this checkout right in that folder. What it knows about a copy is further down."""
+    return same_folder(Path(top, fact(top, "rev-parse", "--git-dir")), common)
+
+
 def around_bare(top: Path) -> bool:
     """Whether the `.git` in there is such a repository, or leads to one. Then what else is next to it is not from
-    there."""
+    there. A setting can make git take each copy for a bare one as well."""
     said = git_says(top)
-    return said[:1] == ["true"] and only_copies(Path(top, said[2]).resolve())
+    return said[:1] == ["true"] and only_copies(common := Path(top, said[2]).resolve()) and is_main(top, common)
 
 
 def checkout(folder: Path) -> Path | None:
@@ -2438,7 +2443,7 @@ def main_checkout(top: Path) -> Path:
         return around  # the `.git` next to it leads there
     if is_bare(common):
         return common
-    if same_folder(Path(top, fact(top, "rev-parse", "--git-dir")), common):
+    if is_main(top, common):
         return top
     raise RuntimeError(f"nobody can tell where the repository is that {as_typed(top)} comes from: git only knows that "
                        f"it keeps {as_typed(common)}. Run laststand in the repository itself")

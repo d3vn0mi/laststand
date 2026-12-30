@@ -391,6 +391,9 @@ def test_what_is_next_to_a_bare_repository_is_not_from_it(code, capsys, states, 
     assert [who(capsys, around / name) for name in ("main", "notes", "mine")] == [TEAM, MAX, MAX]
     assert who(capsys, around).startswith("[login.work] ") and f" that is only a part of {around}. " in who(
         capsys, around)
+    sh(around, "worktree", "add", "-q", "--detach", str(code / "copy"))
+    sh(around, "config", "extensions.worktreeConfig", "true")  # by hand. Now git takes each copy for a bare one, too
+    assert [who(capsys, folder) for folder in (code / "copy", around / "main", around / "notes")] == [TEAM, TEAM, MAX]
 
 
 def test_a_bare_repository_is_at_home_where_it_is(code, capsys, states):
