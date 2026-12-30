@@ -2497,9 +2497,8 @@ def seen_by_jobs(top: Path) -> list:
     """All files of a checkout that a session can get to see, as git names them: those of the last commit, because it
     has a copy of that, and those which are only in the index or new, because a review gets what has changed since. A
     submodule or a link is no more than a name for it, and so is another repository in there."""
-    entries = git(top, "ls-files", "--stage", "-z", check=True).split("\0")
-    if fact(top, "rev-parse", "--verify", "-q", "HEAD"):
-        entries += git(top, "ls-tree", "-r", "-z", "HEAD", check=True).split("\0")
+    entries = [entry for args in (("ls-tree", "-r", "-z", "HEAD"), ("ls-files", "--stage", "-z"))
+               for entry in git(top, *args, check=True).split("\0")]
     names = [entry.partition("\t")[2] for entry in entries if not entry.startswith(("160000 ", "120000 "))]
     if shows_new_files(top):
         names += [name for name in git(top, "ls-files", "--others", "--exclude-standard", "-z", check=True).split("\0")

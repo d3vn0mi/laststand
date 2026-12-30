@@ -302,6 +302,19 @@ def test_a_copy_made_with_git_worktree_belongs_to_its_repository(code):
     notes, inside = a_repo(code / "private", "notes"), code / "work" / "notes"
     sh(notes, "worktree", "add", "-q", str(inside))
     assert (pays(notes), pays(inside)) == ("", "work")
+    within = copy / "notes"  # it is no part of the copy around it
+    sh(notes, "worktree", "add", "-q", "--detach", str(within))
+    assert pays(within) == ""
+
+
+def test_two_copies_cannot_send_each_other_round_and_round(code, monkeypatch):
+    """Somebody could build that with submodules in copies of each other."""
+    one, two = code / "one", code / "two"
+    for each in one, two:
+        write(each, ".git", "gitdir: somewhere\n")
+    monkeypatch.setattr(laststand, "main_checkout", lambda top: (two if top == one else one) / "in")
+    with pytest.raises(RuntimeError, match=f"nobody can tell where {re.escape(str(one))} comes from: "):
+        laststand.at_home(two / "src", one)
 
 
 def test_a_repository_between_two_logins_is_left_out(code, capsys):
@@ -355,6 +368,8 @@ def test_a_part_of_a_repository_has_no_login_of_its_own(code):
         pays(mono)
     ours(table("work", mono, mono / "client"))  # all of it has this login
     assert pays(mono) == pays(mono / "client") == pays(copy) == "work"
+    ours(table("work", mono / "cli", mono / "client" / "app"))  # those only begin with the same letters
+    assert pays(mono) == ""
     assert pays(a_repo(code, "other")) == ""
 
 
@@ -435,6 +450,10 @@ def test_a_review_of_earlier_commits_leaves_out_what_has_moved_out_since(code, r
     assert reviewed(mono) == reviewed(mono / "src") == ["ours", "summer"]
     ours(table("work", mono / "src" / "client[1]", mono / "src" / "e\u0301te\u0301"))
     assert reviewed(mono) == reviewed(mono / "src") == ["ours"]
+    sh(mono, "config", "diff.relative", "true")  # then git names files by the folder that somebody is in
+    assert reviewed(mono / "src") == ["ours"]
+    ours(table("work", mono, mono / "src" / "client[1]"))  # it is all for one login
+    assert reviewed(mono) == ["ours", "summer", "theirs"]
 
 
 def test_a_review_goes_on_with_older_commits_and_looks_at_those_as_well(code, reviewed):
@@ -453,6 +472,20 @@ def test_a_review_goes_on_with_older_commits_and_looks_at_those_as_well(code, re
     assert reviewed(mono) == ["ours", *(f"theirs{n}" for n in range(1, 10))]
     ours(table("work", mono / "client"))
     assert reviewed(mono) == ["ours"]
+
+
+def test_a_review_of_a_folder_goes_back_further_than_one_of_all(code, reviewed):
+    """To the last commits that have changed something in there."""
+    mono = a_repo(code, "mono", **{"src/client/app.py": "theirs = 1\n"})
+    sh(mono, "rm", "-r", "-q", "src/client")
+    sh(mono, "commit", "-q", "-m", "moved out")
+    for n in range(10):
+        write(mono, "notes.md", f"{n}\n")
+        sh(mono, "add", "-A")
+        sh(mono, "commit", "-q", "-m", f"note {n}")
+    assert reviewed(mono / "src") == ["theirs"]
+    ours(table("work", mono / "src" / "client"))
+    assert reviewed(mono / "src") == []
 
 
 @pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
@@ -492,6 +525,9 @@ def test_what_git_ignores_is_no_part_of_the_repository(code):
     sh(shop, "worktree", "add", "-q", str(copy))
     write(copy, "notes/app.py", "x = 1\n" * 60)
     assert (pays(copy), pays(copy / "notes")) == ("work", "me")  # it is the same there
+    (copy / "notes" / ".git").mkdir()  # git takes no notice of that
+    laststand.FACTS.clear()
+    assert pays(copy / "notes") == "me"
 
 
 def test_a_submodule_belongs_to_the_folder_that_it_is_in(code):
