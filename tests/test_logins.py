@@ -4,6 +4,7 @@ import json
 import os
 import random
 import re
+import shutil
 import signal
 import sys
 import threading
@@ -312,6 +313,7 @@ def test_two_copies_cannot_send_each_other_round_and_round(code, monkeypatch):
     one, two = code / "one", code / "two"
     for each in one, two:
         write(each, ".git", "gitdir: somewhere\n")
+    monkeypatch.setattr(laststand, "git_folder", lambda top: top / "somewhere")
     monkeypatch.setattr(laststand, "main_checkout", lambda top: (two if top == one else one) / "in")
     with pytest.raises(RuntimeError, match=f"nobody can tell where {re.escape(str(one))} comes from: "):
         laststand.at_home(two / "src", one)
@@ -385,6 +387,51 @@ def test_what_is_next_to_a_bare_repository_is_not_from_it(code, capsys, states, 
     ours(table("work", bare := around / hidden))
     assert [who(capsys, around / name) for name in ("main", "notes", "mine")] == [TEAM, MAX, MAX]
     assert who(capsys, around).startswith(f"[login.work] names {bare}, and that is only a part of {around}. ")
+
+
+def test_a_bare_repository_is_at_home_where_it_is(code, capsys, states):
+    """Also if that is in a copy of another one, just like one with files. What else is in there belongs to the copy."""
+    mono, copy = a_repo(code, "mono", **{".gitignore": "all/\n"}), code / "copy"
+    sh(mono, "worktree", "add", "-q", str(copy))
+    sh(a_repo(code, "first"), "clone", "-q", "--bare", ".", str(copy / "all" / ".bare"))
+    write(copy / "all", ".git", "gitdir: ./.bare\n")
+    sh(copy / "all", "worktree", "add", "-q", "--detach", "main")
+    write(copy / "all", "notes/app.py", "x = 1\n" * 60)
+    a_repo(copy / "all", "mine")
+    ours(table("work", mono))
+    assert [who(capsys, copy / "all" / name) for name in ("main", "mine", "notes")] == [MAX, MAX, TEAM]
+
+
+@pytest.mark.parametrize("hidden", [".bare", ".git"])
+def test_a_repository_with_files_can_say_that_it_is_bare(code, capsys, states, hidden):
+    """Some programs set that by mistake. And who wants to have only copies from now on can still have the files."""
+    shop, copy = a_repo(code, "shop", **{"client/app.py": "x = 1\n", ".gitignore": "new/\n"}), code / "copy"
+    sh(shop, "worktree", "add", "-q", str(copy))
+    sh(shop, "config", "core.bare", "true")
+    if hidden == ".bare":
+        (shop / ".git").rename(shop / ".bare")
+        write(shop, ".git", "gitdir: ./.bare\n")
+        sh(shop, "worktree", "repair", str(copy))
+    ours(table("work", shop))
+    assert who(capsys, copy) == TEAM
+    ours(table("work", shop / "client"))
+    assert who(capsys, copy).startswith(only_a_part(shop / "client"))
+    assert (who(capsys, shop / "client"), who(capsys, shop / "src")) == (TEAM, MAX)
+    ours(table("work", shop / hidden))  # that has all of the code
+    assert who(capsys, copy) == who(capsys, shop / "client") == TEAM
+
+
+def test_a_git_file_can_lead_to_a_repository_that_has_its_files_elsewhere(code, capsys, states):
+    """Such as in a submodule that somebody has copied by hand. Then git does not take the files there for its own."""
+    lib, project = a_repo(code, "lib"), a_repo(code, "project")
+    sh(project, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "lib")
+    shutil.copytree(project / "lib", project / "lib2")
+    around = code / "around"
+    shutil.copytree(project / "lib", around / "lib")
+    write(around / "lib", ".git", f"gitdir: {project / '.git' / 'modules' / 'lib'}\n")
+    ours(table("work", project / "lib"))
+    assert who(capsys, project / "lib2") == who(capsys, around / "lib") == TEAM
+    assert who(capsys, around).startswith(f"[login.work] pays for {around / 'lib'}, and that is only a part of ")
 
 
 def test_a_part_of_a_repository_has_no_login_of_its_own(code):

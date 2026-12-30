@@ -2371,16 +2371,27 @@ def as_reached(name: str) -> list:
 
 
 def git_says(top: Path) -> list:
-    """About a folder with a `.git`: "true" if files of the repository are there, "" if git has not gone further up to
-    find it, and the folder that all checkouts of it share. Or [], if it finds none."""
-    said = fact(top, "rev-parse", "--is-inside-work-tree", "--show-prefix", "--git-common-dir")
+    """About a folder with a `.git`: "true" if the repository is bare, and this is no copy of it. "" if git has not gone
+    further up to find it. And the folder that all checkouts of it share. Or [], if it finds none."""
+    said = fact(top, "rev-parse", "--is-bare-repository", "--show-prefix", "--git-common-dir")
     return said.split("\n", 2) if said else []
 
 
+def is_bare(common: Path) -> bool:
+    return fact(common, f"--git-dir={common}", "config", "--type=bool", "core.bare") == "true"
+
+
+def only_copies(common: Path) -> bool:
+    """Whether a repository only has files in its copies. If a bare one has an index, there were files next to it, and
+    they can still be there: some programs say by mistake that it is bare."""
+    return is_bare(common) and not os.path.exists(common / "index")
+
+
 def around_bare(top: Path) -> bool:
-    """Whether the `.git` in there is a bare repository, or leads to one. Then only its copies have files. What else is
-    next to it is not from there."""
-    return git_says(top)[:1] == ["false"]
+    """Whether the `.git` in there is such a repository, or leads to one. Then what else is next to it is not from
+    there."""
+    said = git_says(top)
+    return said[:1] == ["true"] and only_copies(Path(top, said[2]).resolve())
 
 
 def checkout(folder: Path) -> Path | None:
@@ -2412,16 +2423,17 @@ def main_checkout(top: Path) -> Path:
     if fact(top, "rev-parse", "--show-prefix"):  # git has gone further up, to another repository
         raise RuntimeError(f"nobody can tell whose code is in {as_typed(top)}: its .git leads to nowhere")
     # A submodule has its git folder in that of the project around it. Asked in a copy, git may not say where it is.
-    if place := fact(top, f"--git-dir={common}", "config", "core.worktree"):
+    if place := fact(common, f"--git-dir={common}", "config", "core.worktree"):
         return Path(common, place).resolve()
-    if fact(top, f"--git-dir={common}", "config", "--type=bool", "core.bare") == "true":
-        return common
-    if common.name == ".git":  # or somebody only keeps that there. Then hardly any of the files are next to it
+    if common.name == ".git" and not only_copies(common):
+        # Or somebody only keeps that there. Then hardly any of the files are next to it.
         said = fact(common.parent, "ls-files", "-t", "-c", "-d", "-m", "-z").split("\0")[:-1]
         # H should be there, and so should M, which waits for a merge. R is gone. C is changed, or gone as well.
         should, gone, changed = ({entry[2:] for entry in said if entry[0] in tags} for tags in ("HM", "R", "C"))
         if should - changed or not gone and len(should) != 1:  # one name alone can be the same by chance
             return common.parent
+    if is_bare(common):
+        return common
     if same_folder(Path(top, fact(top, "rev-parse", "--git-dir")), common):
         return top
     raise RuntimeError(f"nobody can tell where the repository is that {as_typed(top)} comes from: git only knows that "
@@ -2439,12 +2451,13 @@ def at_home(*paths: Path) -> list:
                                "another one, and that one back")
         start = link.parent if (link := first_link(place)) else place  # what is behind a link has a path of its own
         for top in (above for above in (start, *start.parents) if os.path.lexists(above / ".git")):
+            common = git_folder(top)
+            if any(same_folder(above, common) for above in (place, *place.parents)):
+                break  # it is in a bare repository, and that is at home there
             if around_bare(top):
-                if any(same_folder(above, git_folder(top)) for above in (place, *place.parents)):
-                    break  # it is in the repository itself, and that is at home there
                 continue
             if not from_elsewhere(top):
-                if same_folder(git_folder(top), top / ".git"):
+                if same_folder(common, top / ".git"):
                     break
                 continue  # it is an empty folder, for example, and git has looked further up as well
             main = main_checkout(top)
@@ -2519,10 +2532,8 @@ def named_parts(root: Path, login: Login | None, logins: list) -> dict:
     def is_one(top: Path) -> bool:
         """Whether this is a checkout of the same repository. It knows that itself, wherever it is by now. If it is not
         there, or if the repository has moved, git still knows where it was."""
-        if os.path.lexists(top / ".git") and (said := git_says(top)):
-            has_files, further_up, folder = said
-            if not further_up:  # or git has found another repository there
-                return has_files == "true" and same_folder(Path(top, folder), common)
+        if os.path.lexists(top / ".git") and git_says(top)[1:2] == [""]:  # or git has found another one further up
+            return same_folder(git_folder(top), common) and not around_bare(top)
         return any(same_folder(top, place) for place in listed)
     for other, folder in named:
         for part in as_reached(str(folder)):  # a link can be where it was before somebody has moved it out
