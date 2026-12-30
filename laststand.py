@@ -2400,9 +2400,9 @@ def main_checkout(top: Path) -> Path:
     # A submodule has its git folder in that of the project around it. Asked in a copy, git may not say where it is.
     if place := fact(top, f"--git-dir={common}", "config", "core.worktree"):
         return Path(common, place).resolve()
-    if common.name == ".git":  # or somebody only keeps that there. Then most of the files are not next to it
-        tags = [entry[:1] for entry in fact(common.parent, "ls-files", "-t", "-c", "-d", "-z").split("\0")]
-        if "H" not in tags or tags.count("R") * 2 < tags.count("H"):  # R: gone. S: a sparse checkout does without it
+    if common.name == ".git":  # or somebody only keeps that there. Then no file next to it is just as git has it
+        tags = [entry[:1] for entry in fact(common.parent, "ls-files", "-t", "-c", "-m", "-z").split("\0")]
+        if "H" not in tags or tags.count("C") < tags.count("H"):  # H: each that should be there. C: changed or gone
             return common.parent
     if fact(top, f"--git-dir={common}", "config", "--type=bool", "core.bare") == "true":
         return common

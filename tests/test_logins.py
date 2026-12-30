@@ -431,6 +431,11 @@ def test_a_part_counts_in_a_copy_wherever_that_is_by_now(code, capsys, states):
     a_repo(code, "copy", **{"client/app.py": "x = 1\n"})
     ours(table("work", copy / "client"))
     assert who(capsys, mono) == MAX  # another repository is there now
+    (mono / "src" / ".git").mkdir()  # git takes no notice of that, and the folder is not where names begin
+    write(mono, ".gitignore", "src/client/\n")
+    ours(table("work", mono / "src" / "client"))
+    assert who(capsys, mono) == MAX
+    ours(table("work", copy / "client"))
     moved.rename(code / "away")
     copy.rename(code / "other")
     (code / "away").rename(copy)
@@ -548,15 +553,17 @@ def test_what_has_moved_out_is_named_in_both_places(code, capsys, reviewed):
     (mono / "client").rename(client)
     sh(mono, "commit", "-q", "-a", "-m", "it has moved out")
 
-    def notes(root):
-        return planned(capsys, root, "-b", "2M", "--again")[1]["notes"]
+    def notes(root, *how):
+        return planned(capsys, root, "-b", "2M", "--again", *how)[1]["notes"]
     left_out = "the review leaves out client, because another login is there for that"
     ours(table("work", code / "work"))
     assert reviewed(mono) == ["theirs"] and left_out not in notes(mono)
     ours(table("work", code / "work", mono / "client"))
     assert reviewed(mono) == [] and left_out in notes(mono) and left_out not in notes(a_repo(code, "shop"))
-    assert (f"[login.work] names what is not there: {mono / 'client'}. If that has moved out of a repository, name "
-            "both places as long as its last commits have it") in notes(mono)
+    ours(table("work", code / "work", mono / "client", code / "wrok"))
+    assert (f"[login.work] names what is not there: {mono / 'client'}, {code / 'wrok'}. If that has moved out of a "
+            "repository, name both places as long as its last commits have it") in notes(mono)
+    assert left_out not in notes(mono, "--skip", "review")
     write(mono, "new.py", "x = 1\n")
     assert left_out not in notes(mono)  # it reviews what has changed since
 
@@ -874,9 +881,10 @@ def test_a_git_folder_says_nothing_about_what_happens_to_be_next_to_it(code, cap
 def test_files_that_are_missing_do_not_hide_where_a_repository_is(code, capsys, states):
     shop, copy, bare = a_repo(code / "work", "shop", **{"a.py": "", "b.py": ""}), code / "copy", code / "work" / "none"
     sh(shop, "worktree", "add", "-q", str(copy))
-    (shop / "a.py").unlink()
     ours(table("work", code / "work"))
-    assert who(capsys, copy) == TEAM
+    for name in "a.py", "src/app.py":  # somebody can be in the middle of moving most of them
+        (shop / name).unlink()
+        assert who(capsys, copy) == TEAM
     sh(shop, "clone", "-q", "--no-checkout", ".", str(bare))  # it only has a git folder
     sh(bare, "worktree", "add", "-q", "--detach", str(code / "other"))
     assert who(capsys, code / "other") == TEAM
@@ -892,6 +900,8 @@ def test_a_repository_can_have_its_files_elsewhere(code, capsys, states):
             "commit", "-q", "-m", "init"), ("worktree", "add", "-q", "--detach", str(copy)):
         sh(home, f"--git-dir={dots}", *args)
     ours(table("work", home))
+    assert who(capsys, copy) == TEAM
+    ours(table("work", home, home / "work"))
     assert who(capsys, copy) == TEAM
     ours(table("work", home / "work"))
     assert who(capsys, copy).startswith(only_a_part(home / "work"))
