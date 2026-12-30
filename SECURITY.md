@@ -127,9 +127,9 @@ credits you unless you prefer not to be named.
 - A secret in a file whose name does not give it away, or in an environment variable that looks like any other.
 - What you pass to Claude Code yourself through `LASTSTAND_CLAUDE_ARGS`.
 - A repository that you have not named for a login. It goes through the normal one. That can be a second clone of one
-  that you have named, or a folder that a link in a named one leads to, if you go there without that link.
-- A copy that git does not know as one: made by hand, or in another repository while its own has moved away. Its files
-  are like all others in the folder that they are in.
+  that you have named, or a folder that a link or a mount in a named one leads to, if you go there another way.
+- A copy that git does not know as one: made by hand or by another tool, or in another repository while its own has
+  moved away. Its files are like all others in the folder that they are in.
 - What takes the place of your normal login if that ends during a run. If you have saved a sign-in for an API account,
   such as that of `ant auth login`, Claude Code may go on with it. That cannot happen to a login with a name.
 - A filter (`filter.*`) in the `.git/config` of a repository that somebody handed you as a folder or an archive.
