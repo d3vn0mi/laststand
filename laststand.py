@@ -2470,8 +2470,8 @@ def at_home(*paths: Path) -> list:
             if not from_elsewhere(top):
                 continue  # it is an empty folder, for example, and git has looked further up as well
             main = main_checkout(top)
-            if not same_folder(main, top):
-                places += {main / place.relative_to(top)} - {*places}
+            if not same_folder(main, top):  # a bare repository has no files. What is right in there can be other copies
+                places += {main if same_folder(main, common) else main / place.relative_to(top)} - {*places}
                 break
     return places
 

@@ -379,13 +379,17 @@ def test_a_copy_can_have_the_name_of_a_folder_in_the_repository(code, capsys, st
     """A folder that only has a bare repository and its copies is none of them. So what is in there is no part. Nor is
     a bare repository itself, if they are right in there."""
     around = code / "shop"
-    sh(a_repo(code, "first", **{"docs/a.py": "x = 1\n"}), "clone", "-q", "--bare", ".", str(around / hidden))
+    first = a_repo(code, "first", **{"docs/a.py": "x = 1\n", ".gitignore": "out/\n"})
+    sh(first, "clone", "-q", "--bare", ".", str(around / hidden))
     if hidden == ".bare":
         write(around, ".git", "gitdir: ./.bare\n")
-    for name in "main", "docs":
+    for name in "main", "docs", "out":
         sh(around, "worktree", "add", "-q", "--detach", name)
+    write(around / "main", "out/app.py", "x = 1\n" * 60)
+    ours(table("work", around / "out"))
+    assert (who(capsys, around / "main" / "out"), who(capsys, around / "out")) == (MAX, TEAM)
     ours(table("work", around / "docs"))
-    assert (who(capsys, around / "main"), who(capsys, around / "docs")) == (MAX, TEAM)
+    assert [who(capsys, around / name) for name in ("main", "main/docs", "docs", "docs/docs")] == [MAX, MAX, TEAM, TEAM]
     ours(table("work", around / "docs" / "docs"))
     assert who(capsys, around / "main").startswith(only_a_part(around / "docs" / "docs"))
     write(code, "notes.py", "x = 1\n" * 60)  # a folder without git has it in there
