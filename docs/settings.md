@@ -201,7 +201,9 @@ The same code can have several places, and all of them count, also if only one i
   repository does not belong to the place of its copies. If git cannot say where a copy comes from, because the
   repository has moved for example, laststand leaves it out.
 - **A git folder** that you keep apart from the files only counts if no login is there for those. It does not say where
-  they are. So if you start laststand in the folder that it is in, name that one as well.
+  they are. So name the folder that it is in as well if you start laststand there, or if `core.bare` is set for that
+  repository. Some programs do that by mistake. Then git says that there are no files, and laststand cannot see that a
+  copy comes from them.
 - If these places are there for different logins, laststand leaves the repository out, and names both. Then name the
   folder itself, because nothing is closer. For a copy, name the repository as well, for the same login.
 

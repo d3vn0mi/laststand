@@ -132,6 +132,8 @@ credits you unless you prefer not to be named.
   still have it, and a review shows those.
 - A copy that git does not know as one: made by hand or by another tool, or in another repository while its own has
   moved away. Its files are like all others in the folder that they are in.
+- A copy of a repository that keeps its git folder somewhere else, and also says that it is bare, though it has files.
+  Nobody can tell that from one without files, so the copy goes by the place of the git folder. Name that as well.
 - What takes the place of your normal login if that ends during a run. If you have saved a sign-in for an API account,
   such as that of `ant auth login`, Claude Code may go on with it. That cannot happen to a login with a name.
 - A filter (`filter.*`) in the `.git/config` of a repository that somebody handed you as a folder or an archive.

@@ -1018,6 +1018,9 @@ def test_where_a_copy_comes_from_can_be_unknown(code, capsys, states):
     assert who(capsys, shop) == who(capsys, shop / "src") == TEAM
     ours(table("work", shop) + table("me", code / "gits"))
     assert who(capsys, shop) == TEAM  # but the folder that has the files says more
+    sh(shop, "config", "core.bare", "true")  # by mistake. Now git says that there are no files, so its folder has to do
+    ours(table("work", shop, code / "gits"))
+    assert who(capsys, copy) == TEAM
 
 
 def test_a_git_folder_says_nothing_about_what_happens_to_be_next_to_it(code, capsys, states):
