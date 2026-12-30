@@ -2461,8 +2461,8 @@ def at_home(*paths: Path) -> list:
         start = link.parent if (link := first_link(place)) else place  # what is behind a link has a path of its own
         for top in (above for above in (start, *start.parents) if os.path.lexists(above / ".git")):
             common = git_folder(top)
-            if any(same_folder(above, common) for above in (place, *place.parents)):
-                break  # it is in a bare repository, and that is at home there
+            if any(same_folder(above, common) for above in (place, *place.parents) if top in above.parents):
+                break  # it is in the bare repository that is in here, and that is at home there
             if around_bare(top):
                 continue
             if same_folder(common.parent, top):
@@ -2540,14 +2540,14 @@ def named_parts(root: Path, login: Login | None, logins: list) -> dict:
 
     def is_one(top: Path) -> bool:
         """Whether this is a checkout of the same repository. It knows that itself, wherever it is by now. If it is not
-        there, or if the repository has moved, git still knows where it was."""
+        there, or if the repository has moved, git still knows where it was. It lists a bare repository as well."""
         if os.path.lexists(top / ".git") and git_says(top)[1:2] == [""]:  # or git has found another one further up
             return same_folder(git_folder(top), common) and not around_bare(top)
         return any(same_folder(top, place) for place in listed)
     for other, folder in named:
         for part in as_reached(str(folder)):  # a link can be where it was before somebody has moved it out
             for above in part.parents:
-                if any(same_folder(above, top) for top in homes) or is_one(above):
+                if (any(same_folder(above, top) for top in homes) or is_one(above)) and not same_folder(above, common):
                     found.setdefault(part.relative_to(above).as_posix(), (other, folder))
     return found
 

@@ -358,9 +358,26 @@ def test_a_bare_repository_can_be_next_to_a_file_that_leads_to_it(code):
     assert pays(copy) == pays(around / "main") == "work"
 
 
-@pytest.mark.parametrize("hidden", [".bare", ".git"])
+def test_a_copy_can_be_in_the_git_folder_of_its_repository(code, capsys, states):
+    """Some programs put theirs there. It comes from the same place as any other copy."""
+    lib, project = a_repo(code, "first"), a_repo(code, "project")
+    sh(project, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(lib), "lib")
+    copy = project / ".git" / "modules" / "lib" / "copies" / "one"
+    sh(project / "lib", "worktree", "add", "-q", "--detach", str(copy))
+    ours(table("work", project / "lib"))
+    assert who(capsys, copy) == TEAM
+    shop, kept = code / "shop", code / "gits" / "shop"
+    kept.parent.mkdir()
+    sh(a_repo(code, "second"), "clone", "-q", ".", str(shop), "--separate-git-dir", str(kept))
+    sh(shop, "worktree", "add", "-q", "--detach", str(kept / "copies" / "one"))
+    ours(table("work", shop))
+    assert who(capsys, kept / "copies" / "one").startswith("nobody can tell where the repository is that ")
+
+
+@pytest.mark.parametrize("hidden", [".bare", ".git", "."])
 def test_a_copy_can_have_the_name_of_a_folder_in_the_repository(code, capsys, states, hidden):
-    """A folder that only has a bare repository and its copies is none of them. So what is in there is no part."""
+    """A folder that only has a bare repository and its copies is none of them. So what is in there is no part. Nor is
+    a bare repository itself, if they are right in there."""
     around = code / "shop"
     sh(a_repo(code, "first", **{"docs/a.py": "x = 1\n"}), "clone", "-q", "--bare", ".", str(around / hidden))
     if hidden == ".bare":
