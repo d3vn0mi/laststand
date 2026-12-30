@@ -880,7 +880,6 @@ def test_a_junction_is_a_link(code, capsys, states):
     """Everybody can make one. npm does, and those can lead around in circles. For Python they are folders."""
     from _winapi import CreateJunction
     client, plain = a_repo(code / "disk", "client"), code / "plain"
-    (code / "work").mkdir()
     CreateJunction(str(client), str(code / "work" / "client"))
     CreateJunction(str(code / "work" / "client"), str(code / "again"))
     ours(table("work", code / "work"))
