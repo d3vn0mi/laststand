@@ -757,7 +757,6 @@ def test_a_link_to_a_part_names_no_more_than_what_it_is_in(code, capsys, states)
 
 
 @pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
-@pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
 def test_a_link_to_all_of_it_names_all_of_it(code, capsys, states):
     mono, link = a_repo(code, "mono", **{"client/app.py": "x = 1\n"}), code / "work" / "mono"
     link.symlink_to(mono, target_is_directory=True)
@@ -768,6 +767,7 @@ def test_a_link_to_all_of_it_names_all_of_it(code, capsys, states):
     assert who(capsys, link).startswith(only_a_part(mono / "client", "me"))
 
 
+@pytest.mark.skipif(laststand.WINDOWS, reason="not everybody may make links there")
 @pytest.mark.parametrize("pwd", [None, "", "relative", "/nowhere", "/"])
 def test_only_a_true_word_of_the_shell_counts(code, capsys, monkeypatch, states, pwd):
     client, here = a_repo(code / "disk", "client"), code / "work" / "clients"
