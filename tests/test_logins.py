@@ -672,6 +672,12 @@ def test_each_link_on_the_way_counts(code, capsys, monkeypatch, states):
     for n in range(1, 6):  # the last one of these is in ~/work
         (code / f"link{n}").symlink_to(code / f"link{n + 1}" if n < 5 else work / "client", target_is_directory=True)
     assert who(capsys, code / "deep" / "client") == who(capsys, code / "link1") == TEAM
+    for folder in "a/b", "other/x":
+        (code / folder).mkdir(parents=True)
+    for link, to in ("a/b/x", code / "other" / "x"), ("a/up", code):
+        (code / link).symlink_to(to, target_is_directory=True)
+    assert who(capsys, code / "a" / "up" / "again") == TEAM  # what follows after a link can be one as well
+    assert who(capsys, f"{code}/a/b/x/../../work/client") == TEAM  # also if that begins with `..`
     monkeypatch.chdir(work / "client" / "src")
     monkeypatch.setenv("PWD", str(work / "client" / "src"))
     assert who(capsys, "..") == who(capsys, "../src/..") == TEAM
