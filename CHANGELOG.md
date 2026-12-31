@@ -40,6 +40,14 @@ settled.
   the last line says why. It was 1, as if jobs had brought nothing.
 - A folder that has been deleted in the meantime, one with a name that is not valid UTF-8, and a link that leads to
   itself now have a message. Before, laststand ended with a traceback.
+
+## [0.3.1] - 2026-12-30
+
+The plan said the wrong thing about who pays if a key, a cloud or a gateway is only named in your own settings of Claude
+Code. If that is so for you, please update: a run may have gone through another login than the one that you were shown.
+
+### Fixed
+
 - The plan and the question name the payer that the jobs really have. laststand asked Claude Code in a way that also
   counts the user's own settings, and no job reads those. So with Bedrock or a key named there (`env`, `apiKeyHelper`),
   it said that this would pay, while the jobs went through your Claude plan, or failed if there was none. If nobody is
