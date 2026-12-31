@@ -2851,6 +2851,19 @@ def smart_score(s: RepoScan, tasks: list, goal: str, budget: Budget, calib: Cali
 
 # Whatever git remembers about a worktree of ours. Twice: it stays locked if a run ends while git still makes it.
 FORCE = ("--force", "--force")
+COPYING = threading.Lock()
+
+
+@contextlib.contextmanager
+def one_at_a_time():
+    """For git to make a copy or to forget one. A run does that in two threads, for the jobs and for the tests. But git
+    looks at all copies each time, and fails if it comes across one that is only half there."""
+    while not COPYING.acquire(timeout=1):  # in steps, see _git()
+        pass
+    try:
+        yield
+    finally:
+        COPYING.release()
 
 
 def copies_in(folder: Path) -> list:
@@ -2870,15 +2883,18 @@ def drop_worktree(root, path: Path) -> None:
     with contextlib.suppress(OSError, RuntimeError):
         if gitdir := gitdir_of(root, path):
             (gitdir / "index").unlink(missing_ok=True)  # see left_behind()
-    if WINDOWS and not _git(root, "worktree", "remove", *FORCE, str(path)).returncode:
-        return
+    if WINDOWS:
+        with one_at_a_time():
+            if not _git(root, "worktree", "remove", *FORCE, str(path)).returncode:
+                return
     with contextlib.suppress(RecursionError):  # tests can leave folders in folders in folders
         shutil.rmtree(path, ignore_errors=True)
         if path.exists() and not WINDOWS:
             unlock(str(path))
             shutil.rmtree(path, ignore_errors=True)
     if not path.exists():
-        _git(root, "worktree", "remove", *FORCE, str(path))
+        with one_at_a_time():
+            _git(root, "worktree", "remove", *FORCE, str(path))
 
 
 def unlock(name: str, folder: int | None = None) -> None:
@@ -2944,7 +2960,9 @@ class Worktree:
         path, self.patience = folder, patience
         if not gitdir:
             path = next(p for n in itertools.count(1) if not os.path.lexists(p := folder / str(n)))
-            git(root, "worktree", "add", "-q", *FORCE, "--detach", str(path), commit, check=True, patience=patience())
+            with one_at_a_time():
+                git(root, "worktree", "add", "-q", *FORCE, "--detach", str(path), commit, check=True,
+                    patience=patience())
         self.path, self.start = path, commit
         self.gitdir = gitdir or git(path, "rev-parse", "--absolute-git-dir", check=True)
         self.folder = path / fact(root, "rev-parse", "--show-prefix")  # laststand can be given a subfolder

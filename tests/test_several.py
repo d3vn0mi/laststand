@@ -881,13 +881,39 @@ def test_the_tests_of_all_come_first(tested, capsys, monkeypatch, turns):
     assert "first the tests" not in after
     why = "needs setup: the tests do not pass on your last commit (exit code 1)"
     assert f"\nnote: without {roots[1]}: {why}\n" in before and [turn.name for turn in turns] == ["one", "three"]
-    assert turns[0].may == pytest.approx(950_000)  # half of it, not a third
-    assert f"\nrepository 2 of 3: {roots[1]}: {why}\n" in out.split("\nspent: ")[-2] and (code, err) == (1, "")
-    assert "2 verified" in out and "4 verified" in out
+    assert turns[0].may == pytest.approx(950_000) and (code, err) == (1, "")  # half of it, not a third
+    ends = [line.split(": ", 2)[1:] for line in out.split("\nreport: ")[-1].splitlines() if " of 3: " in line]
+    assert [[root, re.sub(r"/[\d-]+", "", said)] for root, said in ends] == [
+        [str(roots[0]), "2 verified, 0 unverified, 0 parked, on branch laststand"], [str(roots[1]), why],
+        [str(roots[2]), "4 verified, 0 unverified, 0 parked, on branch laststand"]]
     assert "\ndone: 6 verified, 0 unverified, 0 parked in 2 repositories\n" in out
     assert out.count("First, the tests of all repositories run.") == 1
     assert [r["exit"] for root in roots for r in records(root)] == [0, 2, 0]
     assert not others
+
+
+def test_a_job_and_the_tests_can_need_a_copy_at_the_same_moment(tested, capsys, monkeypatch):
+    """They do when the first job of a turn has ended. git fails if it comes across a copy that it is just making for
+    somebody else. That happens about once in a thousand times, and then no other job of that repository started."""
+    roots, at_work, real = [tested("one", 1), tested("two", 2)], [], laststand._git
+
+    def git(root, *args, **how):
+        if args[0] != "worktree":
+            return real(root, *args, **how)
+        met = bool(at_work)
+        at_work.append(args)
+        try:
+            time.sleep(0.05)
+            if met or len(at_work) > 1:
+                return subprocess.CompletedProcess(args, 128, "", "fatal: failed to read .git/worktrees/11/commondir")
+            return real(root, *args, **how)
+        finally:
+            at_work.remove(args)
+    monkeypatch.setattr(laststand, "_git", git)
+    Team(monkeypatch, work=todo)
+    code, out, _ = call(capsys, "run", *roots, "-b", "2M", "--yes", "--only", "todo", "--test", WITH, "-j", "1")
+    assert [r["stop"] for root in roots for r in records(root)] == ["all jobs done"] * 2 and code == 0
+    assert "\ndone: 5 verified, 0 unverified, 0 parked in 2 repositories\n" in out
 
 
 def test_after_the_wait_there_is_still_a_second_chance(tested, capsys, monkeypatch, turns):
