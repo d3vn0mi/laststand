@@ -371,9 +371,9 @@ READMES = ("README.md", "README.rst", "README.txt", "README", "readme.md")
 CI = [".github/workflows", ".gitlab-ci.yml", ".circleci", "Jenkinsfile"]
 CI_FILE = ".github/workflows/ci.yml"  # the one that a job of ours makes
 TODO_RE = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b")
-TEST_DIRS = {"test", "tests", "spec", "specs", "__tests__", "testing"}
+TEST_DIRS = {"test", "tests", "tst", "spec", "specs", "__tests__", "testing"}
 TEST_FILE_RE = re.compile(
-    r"^(tests?\.[a-z0-9]+|test_.*|conftest\.py|.*_tests?\.[a-z0-9]+|.*[._-](test|spec)\.[a-z0-9]+)$", re.I)
+    r"^(tests?\.[a-z0-9]+|test_.*|conftest\.py|.*[._-](tests?|spec)(-d)?\.[a-z0-9]+|.*\.(t|bats))$", re.I)
 TEST_CAMEL_RE = re.compile(r"^.*[a-z0-9](Test|Tests|Spec)\.[A-Za-z0-9]+$")  # FooTest.java
 
 
@@ -907,7 +907,8 @@ def kind_of(name: str) -> str:
 def is_test_path(rel: str) -> bool:
     """A test lives in a test directory or follows a test file naming convention."""
     *dirs, name = rel.split("/")
-    return (any(d.lower() in TEST_DIRS for d in dirs)
+    return (dirs[:1] == ["t"]  # as in Perl. Further down it can be a route of a website: app/t/[topic]/page.tsx
+            or any(d.lower() in TEST_DIRS for d in dirs)
             or bool(TEST_FILE_RE.match(name) or TEST_CAMEL_RE.match(name)))
 
 
@@ -1335,11 +1336,11 @@ def _words(stem: str) -> list:
 
 def tested_names(paths: list) -> set:
     """What test files are about, going by their names: any run of words in `test_api_client.py`, and
-    `OrderServiceTest.java` without its ending."""
+    `OrderServiceTest.java` without its ending. All in one word, as the source file can be `ApiClient.vue`."""
     names = set()
     for path in paths:
-        words = _words(re.sub(r"(?<=[a-z0-9])(Tests?|Spec)$", "", Path(path).stem))[:12]
-        names.update("_".join(words[a:b]) for a in range(len(words)) for b in range(a + 1, len(words) + 1))
+        words = _words(re.sub(r"^[Tt]est(?=[A-Z])|(?<=[a-z0-9])(Tests?|Spec)$", "", Path(path).stem))[:12]
+        names.update("".join(words[a:b]) for a in range(len(words)) for b in range(a + 1, len(words) + 1))
     return names
 
 
@@ -1620,7 +1621,7 @@ def build_tasks(s: RepoScan, custom=(), custom_write=(), per_kind: int = 5, comm
     tested = tested_names([f.path for f in s.tests] + s.absent_tests)
     for f in hot:
         if (past.half.get(job_id("tests", f.path)) == "kept"  # there are some, but not all that there should be
-                or not f.has_inline_tests and "_".join(_words(Path(f.path).stem)) not in tested):
+                or not f.has_inline_tests and "".join(_words(Path(f.path).stem.removesuffix(".svelte"))) not in tested):
             add("tests", f.path, {"path": f.path}, f.size / 4, sig(f), about={f.path: f.loc}, most=per_kind)
     for f in sorted((f for f in code if f.todos), key=lambda f: -f.todos):
         add("todo", f.path, {"path": f.path, "todos": f.todos}, f.size / 4,
