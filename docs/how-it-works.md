@@ -93,8 +93,12 @@ have the add-ons of others in them, and Visual Basic (`.vb`), where many files a
 
 **Whether a file has a test goes by the names.** `cart_test.exs`, `Cart.Tests.ps1` and `TestCart.java` are about a file
 called `cart`, and so is each `cart` in a folder such as `tests` or `spec`. Upper and lower case do not matter, nor what
-is between the words: `user-agent.spec.ts` is about `UserAgent.vue`. One `test_utils.py` counts for every `utils.py` in
-the repository. In Rust, Zig and Erlang a test can also be in the file itself.
+is between the words: `user-agent.spec.ts` is about `UserAgent.vue`. In Rust, Zig and Erlang a test can also be in the
+file itself.
+
+One `test_utils.py` counts for every `utils.py` in the repository, and parts of a name count as well:
+`test_api_client.py` is also about `api.py` and `client.py`. So laststand misses some files that nothing tests. That
+costs less than to pay for tests that are there already.
 
 No job writes tests for files that only set up tools or declare types, such as `vite.config.ts`, `build.zig` or
 `types.d.ts`. Files with the ending `.exs` only count if they are tests. In Elixir all others are scripts, such as

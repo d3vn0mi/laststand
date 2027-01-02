@@ -37,6 +37,13 @@ def test_a_test_can_spell_the_name_in_another_way(tmp_path, source, test):
     assert untested(tmp_path) == {"src/other.go"}
 
 
+def test_a_page_of_an_app_for_the_tests_says_nothing_about_all_others(tmp_path):
+    """In SvelteKit each of them is called +page.svelte."""
+    for name in ("tests/app/routes/+page.svelte", "src/routes/cart/+page.svelte", "src/routes/cart/+page.server.ts"):
+        write(tmp_path, name, "line\n" * 60)
+    assert untested(tmp_path) == {"src/routes/cart/+page.svelte", "src/routes/cart/+page.server.ts"}
+
+
 # A source file, and what its tests are usually called. Whoever adds an ending to `code` adds a line here.
 USUAL = [
     ("shop/cart.py", "tests/test_cart.py"),

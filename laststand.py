@@ -1353,8 +1353,10 @@ def tested_names(paths: list) -> set:
     """What test files are about, going by their names: any run of words in `test_api_client.py`, and
     `OrderServiceTest.java` without its ending. All in one word, as the source file can be `ApiClient.vue`."""
     names = set()
-    for path in paths:
-        words = _words(re.sub(r"^[Tt]est(?=[A-Z])|(?<=[a-z0-9])(Tests?|Spec)$", "", Path(path).stem))[:12]
+    for path in map(Path, paths):
+        if path.name.startswith("+"):  # a page of an app that is only for the tests. In SvelteKit all have one name
+            continue
+        words = _words(re.sub(r"^[Tt]est(?=[A-Z])|(?<=[a-z0-9])(Tests?|Spec)$", "", path.stem))[:12]
         names.update("".join(words[a:b]) for a in range(len(words)) for b in range(a + 1, len(words) + 1))
     return names
 
