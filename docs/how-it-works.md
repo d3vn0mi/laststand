@@ -86,18 +86,17 @@ The second rule also goes for work that you have thrown away, since it would pro
 failed or were parked are offered again, and so is everything that you ask for with `--task` or `--write-task`. A job
 that is [not finished](#tested) is offered again once you have taken over what it has done, or have thrown it away. So a
 `tests` job can come back although some of its tests are there by then. It may not if you have changed those while
-taking them over: then they could just as well be yours. One that has ended by itself and has changed nothing counts as
-done, whatever it says. What `--smart` proposes is not compared with earlier runs either. The review of recent commits
-only covers those that have arrived since the last one, up to ten, and not those of the run itself, which has reviewed
-them. It leaves out folders that [another login](settings.md#several-logins) is there for. If their diff has more than
-200,000 characters, it only gets the beginning, with the newest commits, and is asked to say what it has seen. A file
-with a new name is a new file.
+taking them over: then they could just as well be yours. What `--smart` proposes is not compared with earlier runs
+either. The review of recent commits only covers those that have arrived since the last one, up to ten, and not those of
+the run itself, which has reviewed them. It leaves out folders that [another login](settings.md#several-logins) is there
+for. If their diff has more than 200,000 characters, it only gets the beginning, with the newest commits, and is asked
+to say what it has seen. A file with a new name is a new file.
 
 A job of [your own kinds](jobs.md) looks at the file that its line names. If it names none, the job is done for good,
 until the line says something else. One without a line is about the whole repository.
 
-`laststand scan` lists what is not offered, with the reason. `plan` and `run` say how much that is. `--again` offers
-everything.
+`laststand scan` lists what is not offered, with the reason. `plan` and `run` say how much that is. `--again` offers all
+of that.
 
 laststand knows all this from the records of the last 20 runs, and from git. So it remembers nothing outside of a git
 repository. If git cannot tell what has changed, for example because you have rewritten the history, the job is offered.
@@ -304,8 +303,9 @@ deadline or Ctrl-C they do not run any more: what they have not looked at by the
 **A job can also end by itself before all is done.** Claude Code tells a session what is left of its budget in dollars,
 and some stop in time. So each editing job is asked to begin its answer with `UNFINISHED:` in that case, and to say what
 is still to do. No change was cut off there, so its work lands by the same rules as finished work. But what would be
-*verified* counts as *unfinished*, and if it is *unverified*, the status says both. laststand knows this only from the
-job itself: if its answer does not say so, it counts as finished.
+*verified* counts as *unfinished*, and if it is *unverified* or parked, the status says both. A job that has changed
+nothing by then has failed. laststand knows this only from the job itself: if its answer does not say so, it counts as
+finished.
 
 After two failures in a row laststand also runs the tests without any new work. If they fail then too, it is not the
 jobs' fault. Maybe a server is down that they need. No other editing job starts then, because its work could not land.

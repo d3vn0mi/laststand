@@ -14,11 +14,13 @@ settled.
 
 ### Fixed
 
-- A job that ends by itself before all is done no longer counts as *verified*. Claude Code tells a session what is left
-  of its budget in dollars, and some stop in time. One had documented 7 of 21 functions by then, and only its answer
-  said so. Now each editing job is asked to begin its answer with `UNFINISHED:` in that case. It counts as *unfinished*
-  then, a later run can offer it again, and laststand does not learn from it that so few tokens are enough.
-  [Tested](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#tested) has the rules.
+- A job that ends by itself before all is done no longer passes for a finished one. Claude Code tells a session what is
+  left of its budget in dollars, and some stop in time. One had documented 7 of 21 functions by then, and counted as
+  *verified*. Now each editing job is asked to begin its answer with `UNFINISHED:` in that case. What would be
+  *verified* counts as *unfinished* then, and if nothing has changed at all, the job has failed. The status of all
+  other work says that something is missing. Such jobs can be offered again, and laststand does not learn from them that
+  so few tokens are enough. [Tested](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#tested) has
+  the rules.
 
 ## [0.6.0] - 2027-01-02
 

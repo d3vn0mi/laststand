@@ -351,8 +351,8 @@ RULES_WRITE = (
     "attribution to files. Finish with a short summary: what you did, files touched, "
     "anything left undone. If you have to end before this task is done, for example because "
     "your budget runs low, the first line of that summary must be `UNFINISHED: ` and what is "
-    "still to do. Do not write that line because you could not run the tests, for what you have "
-    "left alone on purpose, or for anything outside of this task."
+    "still to do. These are no reasons to write that line: that you could not run the tests, what "
+    "you have left alone on purpose, and anything outside of this task."
 )
 RULES_READ = (
     "\n\nRules: this is a read-only task - do not modify any file. Be economical: read "
@@ -1372,9 +1372,10 @@ def rules(s: RepoScan, write: bool) -> str:
 
 
 def says_unfinished(answer: str) -> bool:
-    """Whether there is a line as RULES_WRITE asks for it. Some would rather say there that nothing is missing."""
-    return bool(re.search(r"^[^\w\n]*unfinished *:(?!\W*((nothing|none)\b|(no|n/a)\W*$))",
-                          re.sub("[*_`]", "", answer), re.IGNORECASE | re.MULTILINE))
+    """Whether there is a line as RULES_WRITE asks for it. Below the first one only in the same capitals: otherwise it
+    can be a heading for what was left alone. Some would rather say there that nothing is missing."""
+    return bool(re.search(r"(\A\W*(?i:unfinished)|^[^\w\n]*UNFINISHED) *:(?!\W*(?i:nothing|none|no|n/a)\W*$)",
+                          re.sub("[*_`]", "", answer), re.MULTILINE))
 
 
 def shown(diff: str, instead: str) -> str:
@@ -1750,7 +1751,8 @@ class Calibration:
         """How many times what is expected of it a job really needs: the median of those of this kind with this model.
         It starts as if two had needed what those with other models say, and that in turn with what the other kinds
         say. So a single one that is out of the ordinary changes nothing, and what holds here is known after three.
-        A failed job counts if it was over its estimate: that was too low, whatever else went wrong."""
+        One that has failed or was not finished counts only if it was over its estimate: that was too low, whatever
+        else went wrong."""
         seen = [(_num(r.get("tokens")) / est, r.get("kind"), r.get("model")) for r in self.rows
                 if (r.get("ok") or r.get("over")) and _num(r.get("tokens")) > 0 and (est := expected(r)) > 0]
         ratio = 1.0
@@ -3465,9 +3467,10 @@ class Job:
     def unfinished(self, link: str) -> str:
         """What its status says if a part of the work is missing."""
         return "" if self.entry["finished"] else (
-            f", {link} it is unfinished: {self.failed.removeprefix('failed: ') or 'its answer says what is missing'}")
+            f", {link} it is unfinished: {self.failed.removeprefix('failed: ') or MISSING}")
 
 
+MISSING = "its answer says what is missing"  # no words of a model belong into a status: these always look the same
 # What a job that no test has looked at counts as, and how its status says it.
 LANDED = {"unverified": "committed, not tested", "unchanged": "nothing to commit"}
 
@@ -3792,8 +3795,8 @@ class Run:
                         job.live = Live(testing="the tests are")
                         job.future = self.pool.submit(self.try_out, job)
                         return
-                    if job.failed:  # and it has changed nothing
-                        self.settle(job, job.failed, "failed")
+                    if not (job.commit or job.entry["finished"]):
+                        self.settle(job, job.failed or f"failed: it has changed nothing, and {MISSING}", "failed")
                         continue
                     if job.commit:
                         self.publish(job)
@@ -4215,7 +4218,7 @@ def legend(r: dict) -> str:
                  + ("the tests may say little about it. The status says why." if r["test"]
                     else "nothing has tested it."))
     if "parked" in found:
-        said += " Parked: it is done, but not on the branch. The status says why, and where the changes are."
+        said += " Parked: it is not on the branch. The status says why, and where the changes are."
     return said
 
 

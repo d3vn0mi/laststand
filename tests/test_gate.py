@@ -1312,6 +1312,11 @@ def early(*files, text="x = 1\n", said="UNFINISHED: two of three functions\n\nI 
     ("I documented 7 of 19 functions.\n\nUNFINISHED: the others", True),
     ("UNFINISHED:\n- a.py\n- b.py", True),
     ("UNFINISHED: no tests for merge() yet", True),
+    ("UNFINISHED: None of the 14 functions after parse_row() has a docstring yet.", True),
+    ("UNFINISHED: nothing in api.py below line 300 has been looked at", True),
+    ("UNFINISHED: nonexistent keys are not handled", True),
+    ("`UNFINISHED`: 12 of 19 functions", True),
+    ("UNFINISHED : 12 of 19 functions", True),
     ("", False),
     ("I documented all 19 functions.", False),
     ("UNFINISHED: nothing", False),
@@ -1319,7 +1324,9 @@ def early(*files, text="x = 1\n", said="UNFINISHED: two of three functions\n\nI 
     ("**UNFINISHED:** _none_", False),
     ("UNFINISHED: no\n\nAll 19 functions have a docstring.", False),
     ("UNFINISHED: n/a", False),
-    ("UNFINISHED:\n\nNothing in scope. I did not run the tests.", False),
+    ("UNFINISHED:\n\nNothing.\n\nI did not run the tests.", False),
+    ("I documented all 19 functions.\n\n**Unfinished:** I could not run the tests.", False),
+    ("I tested both states of an order:\n- finished: it is paid\n- unfinished: nobody has paid", False),
     ("**Left undone:** nothing from this task. I did not run `python -m pytest`.", False),
     ("**Left undone**\n- `stock.py:22` has a FIXME in `release()`. It is not in this file.", False),
     ("The order stays UNFINISHED: nobody has paid for it.", False),
@@ -1327,7 +1334,8 @@ def early(*files, text="x = 1\n", said="UNFINISHED: two of three functions\n\nI 
 ])
 def test_an_answer_says_in_one_line_that_something_is_missing(answer, missing):
     """Nearly all answers of real jobs have a part on what was left undone: that no tests were run, or what belongs to
-    another file. So only this line counts, and it may also say that there is nothing."""
+    another file. So only this line counts, further down only as it was asked for. It may also say that there is
+    nothing. But `nothing` can begin a sentence as well, and then something is missing."""
     assert laststand.says_unfinished(answer) == missing
 
 
@@ -1351,8 +1359,11 @@ def test_the_line_is_found_in_what_the_cli_says(fake_claude, tested, calib, monk
 
 def test_only_editing_jobs_are_asked_for_it(tested):
     """The others write for the user, who sees for themselves what is not in there."""
-    asked = {(t.write, "`UNFINISHED: `" in t.prompt) for t in build_tasks(scan(tested))}
-    assert asked == {(True, True), (False, False)}
+    line = "the first line of that summary must be `UNFINISHED: ` and what is still to do. "
+    other = ("These are no reasons to write that line: that you could not run the tests, what you have left alone on "
+             "purpose, and anything outside of this task.")
+    asked = {(t.write, line + other in t.prompt, "UNFINISHED" in t.prompt) for t in build_tasks(scan(tested))}
+    assert asked == {(True, True, True), (False, False, False)}
 
 
 @pytest.mark.parametrize("files, verdict, but", [
@@ -1372,8 +1383,6 @@ def test_it_lands_like_finished_work(tested, calib, monkeypatch, files, verdict,
 
 @pytest.mark.parametrize("work, test, verdict, status", [
     (early(), "", "unverified", r"ok \(committed, not tested, and {}\)"),
-    (lambda *_: Result(True, 5000, 0.02, "UNFINISHED: all of it"), SUITE, "unchanged",
-     r"ok \(nothing to commit, and {}\)"),
     (early(text="def (\n"), SUITE, "parked",
      r"parked: the tests fail with it: SyntaxError.*, and {} \(its changes: .*\)"),
 ])
@@ -1382,6 +1391,18 @@ def test_its_status_says_so_whatever_becomes_of_it(tested, calib, monkeypatch, w
     [job] = run(tested, calib, edits("a"), test=test)["jobs"]
     assert (job["verdict"], job["finished"]) == (verdict, False)
     assert re.fullmatch(status.format(MISSING), job["status"])
+
+
+@pytest.mark.parametrize("test", [SUITE, ""])
+def test_a_job_that_says_so_and_has_changed_nothing_has_failed(tested, calib, monkeypatch, test):
+    """Like one that was stopped before it had changed anything. There is nothing to look at, so the run has brought
+    nothing either."""
+    Team(monkeypatch, work=lambda *_: Result(True, 5000, 0.02, "UNFINISHED: all of it"))
+    r = run(tested, calib, edits("a"), test=test)
+    [job] = r["jobs"]
+    assert job["status"] == "failed: it has changed nothing, and its answer says what is missing"
+    assert (job["verdict"], job["finished"], job["commit"]) == ("failed", False, "")
+    assert (r["exit"], r["value"], r["branch"]) == (1, 0, "")
 
 
 @pytest.mark.parametrize("work, tasks, verdict, finished", [

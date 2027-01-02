@@ -6,6 +6,7 @@ import shutil
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -646,29 +647,50 @@ def test_what_is_not_finished_is_offered_again_once_the_user_has_decided(shop, c
 
 
 def ends_early(folder, prompt, live):
-    """It ends by itself once it has changed a first line, and says so."""
-    works(folder, prompt, live)
-    return Result(True, 5000, 0.02, "UNFINISHED: all other lines")
+    """It ends by itself once it has changed a first line or has written a first test, and says so."""
+    if "src/a.py" in prompt:
+        works(folder, prompt, live)
+    else:
+        write(folder, "tests/test_a.py", "def test_f0():\n    pass\n")
+    return Result(True, 5000, 0.02, "UNFINISHED: all others")
 
 
+def says_so(*_):
+    return Result(True, 5000, 0.02, "UNFINISHED: all others")
+
+
+def one_job(root, kind):
+    """About src/a.py. The prompt of a `tests` job does not matter here, so ends_early() can tell them apart."""
+    [task] = [t for t in offered(root)[0].values() if (t.kind, t.file) == (kind, "src/a.py")]
+    return replace(task, prompt="tests") if kind == "tests" else task
+
+
+@pytest.mark.parametrize("kind", ["todo", "tests"])
 @pytest.mark.parametrize("doubt, verdict", [("", "unfinished"), (", but they do not look at it", "unverified")])
 @pytest.mark.parametrize("then", ["wait", "merge", "squash", "throw away"])
-def test_so_is_what_says_itself_that_it_is_not_finished(shop, calib, monkeypatch, then, doubt, verdict):
-    """Whether the tests vouch for that part or not."""
-    r = judged(shop, calib, monkeypatch, Trial(doubt=doubt), work=ends_early)
-    assert [j["verdict"] for j in r["jobs"]] == [verdict] * 3
+def test_so_is_what_says_itself_that_it_is_not_finished(shop, calib, monkeypatch, then, doubt, verdict, kind):
+    """Whether the tests vouch for that part or not. And a file that has some tests by then still needs the others."""
+    task = one_job(shop, kind)
+    r = judged(shop, calib, monkeypatch, Trial(doubt=doubt), [task], work=ends_early)
+    assert [j["verdict"] for j in r["jobs"]] == [verdict]
     decide(shop, r, then)
     jobs, why = offered(shop)
-    for j in r["jobs"]:
-        assert (j["id"] in jobs) == (then != "wait")
-        assert why.get(j["id"]) == (f"waits for your review on {r['branch']}" if then == "wait" else None)
+    assert (task.id in jobs) == (then != "wait")
+    assert why.get(task.id) == (f"waits for your review on {r['branch']}" if then == "wait" else None)
 
 
-def test_what_has_changed_nothing_is_not_offered_again_whatever_it_says(shop, calib, monkeypatch):
-    """It would probably come out the same, and cost as much once more."""
-    r = do(shop, calib, monkeypatch, "todo", work=lambda *_: Result(True, 5000, 0.02, "UNFINISHED: all of it"))
-    assert [(j["verdict"], j["finished"]) for j in r["jobs"]] == [("unchanged", False)] * 3
-    assert not {j["id"] for j in r["jobs"]} & set(offered(shop)[0])
+@pytest.mark.parametrize("kind", ["todo", "tests"])
+@pytest.mark.parametrize("before", [True, False])
+def test_what_says_so_and_has_changed_nothing_is_offered_again(shop, calib, monkeypatch, kind, before):
+    """Also if the user has taken over a first part `before`."""
+    task = one_job(shop, kind)
+    if before:
+        decide(shop, judged(shop, calib, monkeypatch, Trial(), [task], work=ends_early), "merge")
+    for _ in range(2):
+        r = judged(shop, calib, monkeypatch, Trial(), [one_job(shop, kind)], work=says_so)
+        assert [j["verdict"] for j in r["jobs"]] == ["failed"] and task.id in offered(shop)[0]
+    judged(shop, calib, monkeypatch, Trial(), [one_job(shop, kind)], work=lambda *_: None)
+    assert task.id not in offered(shop)[0]  # until one of them says nothing of the kind
 
 
 @pytest.mark.parametrize("ok, verdict", [(False, "unfinished"), (True, "verified")])
