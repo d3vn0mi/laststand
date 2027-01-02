@@ -671,18 +671,20 @@ def test_what_has_changed_nothing_is_not_offered_again_whatever_it_says(shop, ca
     assert not {j["id"] for j in r["jobs"]} & set(offered(shop)[0])
 
 
-@pytest.mark.parametrize("work, verdict, again", [(half, "unfinished", True), (works, "verified", False)])
-def test_older_records_do_not_say_whether_a_job_was_finished(shop, calib, monkeypatch, work, verdict, again):
+@pytest.mark.parametrize("ok, verdict", [(False, "unfinished"), (True, "verified")])
+def test_older_records_do_not_say_whether_a_job_was_finished(shop, calib, monkeypatch, ok, verdict):
     """Those of 0.6.0 have another verdict for what was not. Before that, such work never landed."""
-    r = judged(shop, calib, monkeypatch, Trial(), work=work)
-    assert [j["verdict"] for j in r["jobs"]] == [verdict] * 3
+    def job(folder, prompt, live):
+        write(folder, "tests/test_a.py", "def test_f0():\n    pass\n")
+        return Result(ok, 5000, 0.02, error="stopped at its cost cap")
+    [task] = [t for t in offered(shop)[0].values() if (t.kind, t.file) == ("tests", "src/a.py")]
+    r = judged(shop, calib, monkeypatch, Trial(), [task], work=job)
     [file] = laststand.state_dir(shop).glob("run-*.json")
     record = json.loads(file.read_text(encoding="utf-8"))
-    for j in record["jobs"]:
-        del j["finished"]
+    assert record["jobs"][0].pop("finished") is ok and record["jobs"][0]["verdict"] == verdict
     file.write_text(json.dumps(record), encoding="utf-8")
     decide(shop, r, "merge")
-    assert {j["id"] in offered(shop)[0] for j in r["jobs"]} == {again}
+    assert (task.id in offered(shop)[0]) == (not ok)
 
 
 def test_unfinished_tests_wait_too_although_they_are_in_a_file_of_their_own(shop, calib, monkeypatch):

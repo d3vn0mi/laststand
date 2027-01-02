@@ -682,7 +682,7 @@ def test_a_crash_ends_the_other_sessions_too(repo, calib, monkeypatch):
     with pytest.raises(ValueError, match="boom"):
         run(repo, calib, edits(*"abcd"), 3)
     [r] = records(repo)
-    assert r["stop"] == "crashed: ValueError: boom" and len(r["jobs"]) == 3
+    assert r["stop"] == "crashed: ValueError: boom" and [j["finished"] for j in r["jobs"]] == [False] * 3
     assert statuses(r).pop("edit 1").startswith("interrupted (spend unknown, its cap is booked)")
     assert sum(s.startswith("failed: interrupted (its changes: ") for s in statuses(r).values()) == 2
     assert picture(repo) == before and only_checkout(repo)
