@@ -3906,7 +3906,7 @@ class Run:
 
         If the work is done, it is enough that they look at a part of it. But if the session was stopped, any file can
         be half done, and one more run of the tests can only vouch for one. So then nothing else may have changed,
-        except for tests and files without content."""
+        except for tests, and files in which there is no line to look at."""
         said = git(self.root, "diff-tree", "-r", "--no-renames", "--numstat", "-z", self.tip, job.commit, check=True)
         changes = [change.split("\t", 2) for change in said.split("\0") if change]
         if judges := [path for _, gone, path in changes if gone != "0" and is_test_path(path) or self.decides(path)]:
