@@ -70,7 +70,7 @@ The plan names the command that will run your tests, such as `npm test` or `pyth
 one, or if laststand has found none, add `--test "make check"`.
 
 This is a real run with a budget of five cents and three minutes, on a small demo project with a few bugs
-planted in it (shortened):
+planted in it (shortened, and without the name of the plan):
 
 ```text
 $ laststand run -b '$0.05' --models haiku --deadline 3m

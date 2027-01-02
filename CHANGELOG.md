@@ -30,8 +30,9 @@ settled.
 ### Fixed
 
 - The first tests in a language are now the work of one job, also if the repository has tests in another one. Before,
-  two shell scripts in `tests/` were enough for several jobs to write the first tests of a TypeScript project at the
-  same time. Each of them added its own `test` to `package.json`, and only one of them could land.
+  any test was enough to switch this rule off. With a shell script in `tests/`, for example, several jobs could write
+  the first tests of a TypeScript project at the same time. Then each adds its own `test` to `package.json`, and only
+  one of them can land.
 - An estimate that is far too low no longer stays so. A job that was cut off counts for what is learned if it had used
   more than its estimate, as the page has always said. Before, it only did so if it had used more than the number that
   laststand starts from.

@@ -128,7 +128,7 @@ def new_tests(*files):
     ("tests/test_x.py", "{}.py", True),
     ("tests/TEST_X.PY", "{}.py", True),
     ("", "{}.py", False),
-    ("tests/check.sh", "{}.ts", False),  # three jobs have each added a `test` of their own to package.json here
+    ("tests/check.sh", "{}.ts", False),  # or each of them adds a `test` of its own to package.json
     ("web/x.test.js", "{}.tsx", True),  # the same tools run both
     ("src/OrderTest.java", "{}.kt", True),
     ("tests/test_x.cpp", "{}.h", True),
