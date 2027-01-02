@@ -5,6 +5,7 @@ FAKE_CLAUDE says how it behaves:
   endless  one response of 5,002 tokens after the other, until it is interrupted
   overage  the same, but from the second response on it is paid usage beyond the plan
   over     a complete answer in three responses, and the last one is paid usage beyond the plan
+  early    a complete answer in three responses, which says that a part of the work is missing
   rejected no answer, because the usage limit is reached, and it ignores the interrupt
   stuck    three quick responses of 1,002 tokens, then nothing more until it is interrupted
   deaf     the same, but it ignores the interrupt
@@ -91,7 +92,7 @@ if how == "rejected":
     emit(limits(status="rejected"))
 if how in ("hang", "silent", "rejected"):
     wait()
-while done < (3 if how == "over" else 200):
+while done < (3 if how in ("over", "early") else 200):
     if how in ("stuck", "deaf") and done == 3:
         wait()
     if how in ENDS and done == 3:
@@ -103,11 +104,11 @@ while done < (3 if how == "over" else 200):
           "event": {"type": "message_start", "message": {"id": f"msg_{done + 1}", "usage": usage}}})
     time.sleep(pace)
     done += 1
-    reason = "end_turn" if how == "over" and done == 3 else "tool_use"
+    reason = "end_turn" if how in ("over", "early") and done == 3 else "tool_use"
     emit({"type": "stream_event", "event": {"type": "message_delta", "delta": {"stop_reason": reason},
                                             "usage": dict(usage, output_tokens=size)}},
          {"type": "stream_event", "event": {"type": "message_stop"}},
          *([limits(isUsingOverage=True)] if (how, done) in (("overage", 2), ("over", 3)) else []))
 if how == "over":
     time.sleep(0.5)  # an interrupt would arrive before the answer is out
-finish(ok=True)
+finish(ok=True, **({"result": "**UNFINISHED:** the other half\n\nI did one."} if how == "early" else {}))

@@ -122,6 +122,7 @@ After a run, there is also:
 |---|---|
 | `verdict` | `verified`, `unfinished`, `unverified`, `parked`, `failed`, `unchanged`, or `report` for a job that only reads |
 | `status` | The same in more words, with the reason, and with the place where the changes are if they have not landed |
+| `finished` | `false` if a part of it is missing: its session was stopped, or its answer [says so](how-it-works.md#tested) |
 | `rejected` | `true` if its work was not good enough: it has failed your tests, or has touched what is off limits |
 | `commit`, `files` | What it has changed, with a checksum of each file |
 | `summary` | How its answer begins, or all of it if it is the review of the commits |

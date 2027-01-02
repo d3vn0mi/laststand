@@ -645,6 +645,46 @@ def test_what_is_not_finished_is_offered_again_once_the_user_has_decided(shop, c
     assert [good for *_, good in Past(scan(shop)).fared] == fared
 
 
+def ends_early(folder, prompt, live):
+    """It ends by itself once it has changed a first line, and says so."""
+    works(folder, prompt, live)
+    return Result(True, 5000, 0.02, "UNFINISHED: all other lines")
+
+
+@pytest.mark.parametrize("doubt, verdict", [("", "unfinished"), (", but they do not look at it", "unverified")])
+@pytest.mark.parametrize("then", ["wait", "merge", "squash", "throw away"])
+def test_so_is_what_says_itself_that_it_is_not_finished(shop, calib, monkeypatch, then, doubt, verdict):
+    """Whether the tests vouch for that part or not."""
+    r = judged(shop, calib, monkeypatch, Trial(doubt=doubt), work=ends_early)
+    assert [j["verdict"] for j in r["jobs"]] == [verdict] * 3
+    decide(shop, r, then)
+    jobs, why = offered(shop)
+    for j in r["jobs"]:
+        assert (j["id"] in jobs) == (then != "wait")
+        assert why.get(j["id"]) == (f"waits for your review on {r['branch']}" if then == "wait" else None)
+
+
+def test_what_has_changed_nothing_is_not_offered_again_whatever_it_says(shop, calib, monkeypatch):
+    """It would probably come out the same, and cost as much once more."""
+    r = do(shop, calib, monkeypatch, "todo", work=lambda *_: Result(True, 5000, 0.02, "UNFINISHED: all of it"))
+    assert [(j["verdict"], j["finished"]) for j in r["jobs"]] == [("unchanged", False)] * 3
+    assert not {j["id"] for j in r["jobs"]} & set(offered(shop)[0])
+
+
+@pytest.mark.parametrize("work, verdict, again", [(half, "unfinished", True), (works, "verified", False)])
+def test_older_records_do_not_say_whether_a_job_was_finished(shop, calib, monkeypatch, work, verdict, again):
+    """Those of 0.6.0 have another verdict for what was not. Before that, such work never landed."""
+    r = judged(shop, calib, monkeypatch, Trial(), work=work)
+    assert [j["verdict"] for j in r["jobs"]] == [verdict] * 3
+    [file] = laststand.state_dir(shop).glob("run-*.json")
+    record = json.loads(file.read_text(encoding="utf-8"))
+    for j in record["jobs"]:
+        del j["finished"]
+    file.write_text(json.dumps(record), encoding="utf-8")
+    decide(shop, r, "merge")
+    assert {j["id"] in offered(shop)[0] for j in r["jobs"]} == {again}
+
+
 def test_unfinished_tests_wait_too_although_they_are_in_a_file_of_their_own(shop, calib, monkeypatch):
     """The commit does not say which file they are about."""
     def job(folder, prompt, live):

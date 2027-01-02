@@ -325,3 +325,11 @@ Two other ways were considered. A job could go on with a higher cap. But Claude 
 session starts, and the money may be meant for other jobs. Or a second session could finish the work. But that would
 have to read everything again, and nobody has agreed to pay for it. So the next run offers the job again, once somebody
 has decided what to do with the first half.
+
+A job can also end by itself too early. Claude Code tells a session what is left of its budget in dollars. One has
+documented 7 of 21 functions, has stopped in time, and counted as verified. Only the job knows that. But nearly every
+answer has a part on what was left undone, such as tests that it could not run: of 30 answers to editing jobs that we
+have read, two were from jobs that had really ended early. No search for words can tell. So each of these jobs is asked
+for one line with a fixed beginning. It can only make work count for less: without it, the tests decide as before. The
+work lands by the rules for finished work, because no change was cut off. Jobs that only read are not asked. Who reads
+a report sees what it leaves out, and the next one would begin from scratch and cost as much again.

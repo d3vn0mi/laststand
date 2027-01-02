@@ -86,11 +86,12 @@ The second rule also goes for work that you have thrown away, since it would pro
 failed or were parked are offered again, and so is everything that you ask for with `--task` or `--write-task`. A job
 that is [not finished](#tested) is offered again once you have taken over what it has done, or have thrown it away. So a
 `tests` job can come back although some of its tests are there by then. It may not if you have changed those while
-taking them over: then they could just as well be yours. What `--smart` proposes is not compared with earlier runs
-either. The review of recent commits only covers those that have arrived since the last one, up to ten, and not those of
-the run itself, which has reviewed them. It leaves out folders that [another login](settings.md#several-logins) is there
-for. If their diff has more than 200,000 characters, it only gets the beginning, with the newest commits, and is asked
-to say what it has seen. A file with a new name is a new file.
+taking them over: then they could just as well be yours. One that has ended by itself and has changed nothing counts as
+done, whatever it says. What `--smart` proposes is not compared with earlier runs either. The review of recent commits
+only covers those that have arrived since the last one, up to ten, and not those of the run itself, which has reviewed
+them. It leaves out folders that [another login](settings.md#several-logins) is there for. If their diff has more than
+200,000 characters, it only gets the beginning, with the newest commits, and is asked to say what it has seen. A file
+with a new name is a new file.
 
 A job of [your own kinds](jobs.md) looks at the file that its line names. If it names none, the job is done for good,
 until the line says something else. One without a line is about the whole repository.
@@ -297,15 +298,21 @@ The status says what has stopped the job, and the title of the commit ends with 
 sense without the rest, because your tests only notice what they check. Each editing job is told that it can be stopped
 at any time: it should begin with what matters most, and finish each change before the next one.
 
-All other work that is not finished is kept as a patch, and the status says what the tests have found. After the
+All other work of jobs that were stopped is kept as a patch, and the status says what the tests have found. After the
 deadline or Ctrl-C they do not run any more: what they have not looked at by then stays a patch.
+
+**A job can also end by itself before all is done.** Claude Code tells a session what is left of its budget in dollars,
+and some stop in time. So each editing job is asked to begin its answer with `UNFINISHED:` in that case, and to say what
+is still to do. No change was cut off there, so its work lands by the same rules as finished work. But what would be
+*verified* counts as *unfinished*, and if it is *unverified*, the status says both. laststand knows this only from the
+job itself: if its answer does not say so, it counts as finished.
 
 After two failures in a row laststand also runs the tests without any new work. If they fail then too, it is not the
 jobs' fault. Maybe a server is down that they need. No other editing job starts then, because its work could not land.
 
 **Verified means two things: your tests pass with this work, and they fail once the code that it has changed is
 broken.** For that, laststand runs them a second time. So at least one of them looks at that code, or at a part of it if
-the job has changed several files. All other finished work that lands is *unverified*, and its status says why:
+the job has changed several files. All other work that lands is *unverified*, and its status says why:
 
 - The tests pass all the same. They never look at that code. Or the job has only written tests, and nothing runs them.
 - laststand cannot tell. The job has changed something else than code, such as a README or a CI workflow, or it has only
@@ -444,17 +451,17 @@ relative one would lead to a file of the repository, and that could send the cod
 ## Learning
 
 Each real job adds a line to `~/.laststand/history.jsonl` (`LASTSTAND_HOME` moves it): its kind, its model, the size of
-what it was about (or what a model has guessed that it needs), the real tokens, dollars and seconds, and whether it has
-ended well and was over its estimate. If a settings file has numbers of its own for this kind, they are kept as well. No
+what it was about (or what a model has guessed that it needs), the real tokens, dollars and seconds, and whether it was
+finished and was over its estimate. If a settings file has numbers of its own for this kind, they are kept as well. No
 names, paths or prompts are. The next plan uses it for:
 
 - **Size.** How many times what was [expected of it](#jobs) a job has really needed: the median of those of the same
   kind and model. It starts as if two had needed what such jobs with other models say, and that in turn with what all
   other kinds say. So a single job that is out of the ordinary changes nothing, and what holds on your machine is known
-  after three. It stays between a quarter and four times the starting point. A failed job counts only if it had already
-  used more than its estimate. And one that the scan has found counts only as long as its kind has the same numbers here
-  as it had there and then: a settings file can change them. Lines that 0.5 or an older version has written do not
-  count, because they do not have that size.
+  after three. It stays between a quarter and four times the starting point. A job that has failed or was not finished
+  counts only if it had already used more than its estimate. And one that the scan has found counts only as long as its
+  kind has the same numbers here as it had there and then: a settings file can change them. Lines that 0.5 or an older
+  version has written do not count, because they do not have that size.
 - **Price.** The median dollars per token for each model. Before the first job it comes from list prices of
   2026-12-27.
 - **Time.** The median tokens per second for each model, or for all if there is no job with that one yet. Before the

@@ -1182,7 +1182,7 @@ def test_unfinished_work_lands_if_it_is_verified_and_says_what_it_is(tested, cal
     assert picture(tested) == before and only_checkout(tested)
     assert not list(laststand.state_dir(tested).glob("out/*"))  # no patch: nothing is left over
     assert any(line.startswith("  [1] failed: stopped at its cost cap. Now the tests, with its work") for line in said)
-    assert "\n**0 verified, 1 unfinished, 0 unverified, 0 parked.** Unfinished: its session was " in report(tested)
+    assert "\n**0 verified, 1 unfinished, 0 unverified, 0 parked.** Unfinished: its session has " in report(tested)
 
 
 @pytest.mark.parametrize("how, options, why, code", [
@@ -1289,6 +1289,113 @@ def test_unfinished_work_has_to_be_in_one_file_that_the_tests_look_at(tested, ca
         assert job["status"].startswith("failed: stopped at its cost cap. The tests pass with what it has done, but "
                                         f"{told} (")
         assert all(name in patch_of(r, job) for name in files.split())
+
+
+# ------------------------------------------------------------ work that says itself that it is not finished
+
+MISSING = "it is unfinished: its answer says what is missing"
+
+
+def early(*files, text="x = 1\n", said="UNFINISHED: two of three functions\n\nI documented the first one."):
+    """A job that ends by itself before all is done, and says so. Claude Code tells a session how much of its budget in
+    dollars is left, and some stop in time."""
+    return lambda *args: replace(stopped(*files, text=text)(*args), ok=True, error="", text=said)
+
+
+@pytest.mark.parametrize("answer, missing", [
+    ("UNFINISHED: 12 of 19 functions\n\nI documented 7.", True),
+    ("**UNFINISHED:** 12 of 19 functions", True),
+    ("**UNFINISHED**: 12 of 19 functions", True),
+    ("`UNFINISHED: 12 of 19 functions`", True),
+    ("## Unfinished: 12 of 19 functions", True),
+    ("- **Unfinished:** 12 of 19 functions", True),
+    ("I documented 7 of 19 functions.\n\nUNFINISHED: the others", True),
+    ("UNFINISHED:\n- a.py\n- b.py", True),
+    ("UNFINISHED: no tests for merge() yet", True),
+    ("", False),
+    ("I documented all 19 functions.", False),
+    ("UNFINISHED: nothing", False),
+    ("UNFINISHED: None.\n\nI documented all 19 functions.", False),
+    ("**UNFINISHED:** _none_", False),
+    ("UNFINISHED: no\n\nAll 19 functions have a docstring.", False),
+    ("UNFINISHED: n/a", False),
+    ("UNFINISHED:\n\nNothing in scope. I did not run the tests.", False),
+    ("**Left undone:** nothing from this task. I did not run `python -m pytest`.", False),
+    ("**Left undone**\n- `stock.py:22` has a FIXME in `release()`. It is not in this file.", False),
+    ("The order stays UNFINISHED: nobody has paid for it.", False),
+    ("Unfinished orders stay as they are.", False),
+])
+def test_an_answer_says_in_one_line_that_something_is_missing(answer, missing):
+    """Nearly all answers of real jobs have a part on what was left undone: that no tests were run, or what belongs to
+    another file. So only this line counts, and it may also say that there is nothing."""
+    assert laststand.says_unfinished(answer) == missing
+
+
+def test_a_job_that_ends_before_its_work_is_done_is_unfinished(tested, calib, monkeypatch):
+    """One has documented 7 of 21 functions, and counted as verified."""
+    Team(monkeypatch, work=early())
+    r = run(tested, calib, edits("a"))
+    [job] = r["jobs"]
+    assert job["status"] == f"ok (committed, tests pass, but {MISSING})" and r["exit"] == 0
+    assert (job["verdict"], job["finished"], job["rejected"]) == ("unfinished", False, False)
+    assert sh(tested, "log", "--format=%s", f"main..{r['branch']}") == "laststand: edit 1 (unfinished)"
+    assert "**0 verified, 1 unfinished, " in report(tested) and "UNFINISHED: two of three functions" in report(tested)
+    assert [(row["ok"], row["over"]) for row in calib.rows] == [(False, False)]  # so many tokens were not enough
+
+
+def test_the_line_is_found_in_what_the_cli_says(fake_claude, tested, calib, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_FILE", "src/half.py")
+    fake_claude("early")
+    assert verdicts(run(tested, calib, edits("src/half.py"), login=NORMAL)) == {"edit 1": "unfinished"}
+
+
+def test_only_editing_jobs_are_asked_for_it(tested):
+    """The others write for the user, who sees for themselves what is not in there."""
+    asked = {(t.write, "`UNFINISHED: `" in t.prompt) for t in build_tasks(scan(tested))}
+    assert asked == {(True, True), (False, False)}
+
+
+@pytest.mark.parametrize("files, verdict, but", [
+    ("src/a.py", "unfinished", MISSING),
+    ("src/a.py src/b.py", "unfinished", MISSING),
+    ("lib/b.py notes.md src/a.py", "unfinished", MISSING),
+    ("lib/a.py", "unverified", f"they do not look at lib/a.py, and {MISSING}"),
+    ("notes.md", "unverified", f"laststand cannot tell whether they look at notes.md, and {MISSING}"),
+])
+def test_it_lands_like_finished_work(tested, calib, monkeypatch, files, verdict, but):
+    """It was not cut off, so no file is half done. And that no test vouches for it is the first thing to know."""
+    Team(monkeypatch, work=early(*files.split()))
+    [job] = run(tested, calib, edits("src/a.py"))["jobs"]
+    assert (job["verdict"], job["finished"]) == (verdict, False) and sorted(job["files"]) == files.split()
+    assert job["status"] == f"ok (committed, tests pass, but {but})"
+
+
+@pytest.mark.parametrize("work, test, verdict, status", [
+    (early(), "", "unverified", r"ok \(committed, not tested, and {}\)"),
+    (lambda *_: Result(True, 5000, 0.02, "UNFINISHED: all of it"), SUITE, "unchanged",
+     r"ok \(nothing to commit, and {}\)"),
+    (early(text="def (\n"), SUITE, "parked",
+     r"parked: the tests fail with it: SyntaxError.*, and {} \(its changes: .*\)"),
+])
+def test_its_status_says_so_whatever_becomes_of_it(tested, calib, monkeypatch, work, test, verdict, status):
+    Team(monkeypatch, work=work)
+    [job] = run(tested, calib, edits("a"), test=test)["jobs"]
+    assert (job["verdict"], job["finished"]) == (verdict, False)
+    assert re.fullmatch(status.format(MISSING), job["status"])
+
+
+@pytest.mark.parametrize("work, tasks, verdict, finished", [
+    (early(said="UNFINISHED: none\n\nAll done."), edits("a"), "verified", True),
+    (early(said="**Left undone**\n- I could not run the tests."), edits("a"), "verified", True),
+    (lambda *_: Result(True, 5000, 0.02, "UNFINISHED: `api/`, which I have not read"), reports(1), "report", True),
+    (lambda *args: replace(stopped()(*args), text="UNFINISHED: nothing"), edits("a"), "unfinished", False),
+])
+def test_nobody_else_is_unfinished(tested, calib, monkeypatch, work, tasks, verdict, finished):
+    """A report speaks for itself. And a session that was stopped is not finished, whatever it has said."""
+    Team(monkeypatch, work=work)
+    [job] = run(tested, calib, tasks)["jobs"]
+    assert (job["verdict"], job["finished"]) == (verdict, finished) and "its answer says" not in job["status"]
+    assert [row["ok"] for row in calib.rows] == [finished]
 
 
 @pytest.mark.parametrize("text, lands", [("x = 1\n", True), ("def (\n", False)])
