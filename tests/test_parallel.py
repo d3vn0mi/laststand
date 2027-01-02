@@ -120,33 +120,52 @@ def test_a_job_that_has_to_wait_for_all_others_is_not_overtaken(repo, calib, mon
     assert [j["title"] for j in r["jobs"]] == [f"edit {i}" for i in range(1, 8)]
 
 
-@pytest.mark.parametrize("has_tests", [True, False])
-def test_the_first_tests_of_a_repository_are_the_work_of_one_job(repo, calib, monkeypatch, has_tests):
+def tests_for(*files):
+    return [Task(f"tests-{i}", "tests", f, f, 1000, write=True, file=f) for i, f in enumerate(files)]
+
+
+@pytest.mark.parametrize("there, about, known", [
+    ("tests/test_x.py", "{}.py", True),
+    ("", "{}.py", False),
+    ("tests/check.sh", "{}.ts", False),  # three jobs have each added a `test` of their own to package.json here
+    ("web/x.test.js", "{}.tsx", True),  # the same tools run both
+    ("src/OrderTest.java", "{}.kt", True),
+    ("src/lib.rs", "{}.rs", True),  # they are in the source there
+])
+def test_the_first_tests_in_a_language_are_the_work_of_one_job(repo, calib, monkeypatch, there, about, known):
     """The others would each invent a layout of their own."""
-    if not has_tests:
-        sh(repo, "rm", "-q", "-r", "tests")
-        sh(repo, "commit", "-q", "-m", "no tests")
-    tasks = [Task(f"tests-{f}", "tests", f, f, 1000, write=True, file=f) for f in "abcd"]
-    team = Team(monkeypatch, 3, lambda folder, prompt, live: write(folder, f"tests/{prompt}.py"), pause=0.2,
-                start=1 if has_tests else 2)
-    run(repo, calib, tasks, 3)
-    assert len(team.together[1]) == (2 if has_tests else 1) and team.peak == 3
+    sh(repo, "rm", "-q", "-r", "tests")
+    if there:
+        write(repo, there, "#[cfg(test)]\nmod tests {}\n")
+        sh(repo, "add", "-A")
+    sh(repo, "commit", "-q", "-m", "other tests")
+    team = Team(monkeypatch, 3, lambda folder, prompt, live: write(folder, f"tests/{prompt}"), pause=0.2,
+                start=1 if known else 2)
+    run(repo, calib, tests_for(*map(about.format, "abcd")), 3)
+    assert len(team.together[1]) == (2 if known else 1) and team.peak == 3
+
+
+def test_all_other_jobs_go_on_while_the_first_tests_are_written(repo, calib, monkeypatch):
+    """Tests in another language too, whether there are some or not. Here, there are some in Python."""
+    team = Team(monkeypatch, 4, lambda folder, prompt, live: write(folder, f"tests/{prompt}"), pause=0.2)
+    r = run(repo, calib, tests_for("a.ts", "b.ts", "c.py", "d.go", "e.go") + edits("f.ts"), 4)
+    assert {"a.ts", "c.py", "d.go", "edit 1"} in team.together and len(r["jobs"]) == 6
+    assert not any({"a.ts", "b.ts"} <= group or {"d.go", "e.go"} <= group for group in team.together)
 
 
 def test_a_job_that_has_written_no_test_has_not_shown_the_others_how(repo, calib, monkeypatch):
-    sh(repo, "rm", "-q", "-r", "tests")
-    sh(repo, "commit", "-q", "-m", "no tests")
     team = Team(monkeypatch, 1, pause=0.2)
-    run(repo, calib, [Task(f"tests-{f}", "tests", f, f, 1000, write=True, file=f) for f in "abc"], 3)
+    run(repo, calib, tests_for("a.ts", "b.ts", "c.ts"), 3)
     assert team.peak == 1
 
 
 def test_jobs_that_would_write_the_same_test_file_do_not_work_beside_each_other(repo, calib, monkeypatch):
     """The tests of both `api/utils.js` and `web/utils.ts` could go into `tests/utils.test.js`."""
-    tasks = [Task(f"tests-{i}", "tests", f, f, 1000, write=True, file=f)
-             for i, f in enumerate(("api/utils.js", "web/utils.ts", "web/pool.ts"))]
+    write(repo, "web/x.test.js")
+    sh(repo, "add", "-A")
+    sh(repo, "commit", "-q", "-m", "the first tests")
     team = Team(monkeypatch, 2, pause=0.1)
-    r = run(repo, calib, tasks, 3)
+    r = run(repo, calib, tests_for("api/utils.js", "web/utils.ts", "web/pool.ts"), 3)
     assert len(r["jobs"]) == 3 and not any({"api/utils.js", "web/utils.ts"} <= group for group in team.together)
 
 

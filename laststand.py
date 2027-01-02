@@ -1138,6 +1138,13 @@ PY_TEST_RE = re.compile(r"^(test_.*|tests?|.*_test)\.py$", re.I)  # a test folde
 RUST_TEST = r"#\[([a-z_]+::)*test"  # they are in the source files
 
 
+def language(path: str) -> str:
+    """Which files have their tests set up in the same way, going by the ending. JavaScript and TypeScript are one
+    language here, and so are all those of the JVM."""
+    ending = Path(path).suffix.lower()
+    return "JS" if ending in JS else "JVM" if ending in JVM else ending
+
+
 def folders_above(root: Path) -> list:
     """This folder, and those above it that belong to the same repository. Git says how many there are: it can spell
     their names in another way than the user, who may not even notice that on a Mac."""
@@ -3452,7 +3459,8 @@ class Run:
         self.at_most = f"a run makes at most {many(max_commits, 'commit')}"
         self.closed = ""  # why no more editing job starts. The review of the commits has begun then
         self.planned: int | None = None  # how many more commits the last plan was going to make
-        self.has_tests = bool(s.tests or s.absent_tests)
+        self.tested = {language(path) for path in (  # the languages that there are tests in
+            *(f.path for f in s.files if f.is_test or f.has_inline_tests), *s.absent_tests)}
         self.begun: dict = {}  # job kind -> how many have started: the next one is worth a little less
         self.running: list = []
         self.copies: list = []  # those that no job is using
@@ -3619,10 +3627,12 @@ class Run:
 
     def clashes(self, task: Task) -> bool:
         """Whether this job could change a file that another one is changing. Two that write tests could if those are
-        for files of the same name, and before there are any tests: the first one decides how they are set up."""
+        for files of the same name, or if they are the first ones in their language. Then one decides how all of them
+        are set up, for example in the package.json that both would change."""
         return any(not (task.file and other.file) or task.file == other.file
                    or task.kind == other.kind == "tests"
-                   and (not self.has_tests or Path(task.file).stem == Path(other.file).stem)
+                   and (Path(task.file).stem == Path(other.file).stem
+                        or language(task.file) == language(other.file) not in self.tested)
                    for other in (job.task for job in self.running) if other.write)
 
     def close_branch(self, why: str) -> None:
@@ -3928,7 +3938,8 @@ class Run:
         entry.update(status=status + self.leftovers(job), verdict=verdict, rejected=rejected)
         self.say(f"  [{job.number}] {entry['status']}: {human(entry['tokens'])} tokens, ${entry['usd']:.3f}, "
                  f"{entry['seconds']:.0f} s")
-        self.has_tests = self.has_tests or job.task.kind == "tests" and verdict in ("verified", "unverified")
+        if job.task.kind == "tests" and verdict in ("verified", "unverified"):
+            self.tested.add(language(job.task.file))
         self.past.note(job.task.kind, entry["model"], "rejected" if rejected else verdict)
         self.drop(job)
         if job.copy and job.copy.path not in self.spared:

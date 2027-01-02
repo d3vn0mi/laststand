@@ -21,6 +21,12 @@ settled.
   `tokens` or `per-token` of a job in a settings file, the new numbers hold at once. What older versions have written
   there goes on counting for prices and speeds, but not for sizes.
 
+### Fixed
+
+- The first tests in a language are now the work of one job, also if the repository has tests in another one. Before,
+  two shell scripts in `tests/` were enough for several jobs to write the first tests of a TypeScript project at the
+  same time. Each of them added its own `test` to `package.json`, and only one of them could land.
+
 ## [0.5.0] - 2027-01-02
 
 Your own `config.toml` can now say which login of Claude Code pays for which repositories.
