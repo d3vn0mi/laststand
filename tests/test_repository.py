@@ -94,6 +94,30 @@ def test_documented_costs_and_worths_are_the_ones_in_the_code():
         assert numbers == [kind.value, kind.tokens, kind.per_token], name
 
 
+ENDINGS = {  # of each language that the page names
+    "Astro": ".astro", "C": ".c .h", "C#": ".cs", "C++": ".cc .cpp .cxx .hh .hpp .hxx", "Clojure": ".clj .cljs .cljc",
+    "Dart": ".dart", "Elixir": ".ex", "Erlang": ".erl", "F#": ".fs", "Gleam": ".gleam", "Go": ".go",
+    "Groovy": ".groovy", "Haskell": ".hs", "Java": ".java", "JavaScript": ".js .jsx .mjs .cjs", "Julia": ".jl",
+    "Kotlin": ".kt", "Lua": ".lua", "MATLAB": ".m", "Objective-C": ".m .mm", "OCaml": ".ml", "Perl": ".pl .pm .t",
+    "PHP": ".php", "PowerShell": ".ps1 .psm1", "Python": ".py", "R": ".r", "Ruby": ".rb", "Rust": ".rs",
+    "Scala": ".scala", "shell": ".sh .bash .zsh .ksh .bats", "Solidity": ".sol", "Svelte": ".svelte",
+    "Swift": ".swift", "TypeScript": ".ts .tsx .mts .cts", "Vue": ".vue", "Zig": ".zig",
+}
+
+
+def test_the_page_says_what_laststand_can_do_in_each_language():
+    page = (ROOT / "docs" / "how-it-works.md").read_text(encoding="utf-8").split("\n## Languages\n")[1]
+    rows = re.findall(r"^\| (.+) \| (yes|no) \| (yes|no) \|$", page.split("\n## ")[0], re.M)
+    said = {name: (finds, breaks) for names, finds, breaks in rows for name in names.split(", ")}
+    assert set(said) == set(ENDINGS)
+    assert {ending for endings in ENDINGS.values() for ending in endings.split()} == laststand.CODE_EXT
+    runs = {".py", *laststand.JS, *(ending for _, of, _ in laststand.TEST_TOOLS for ending in of)}
+    for name, endings in ENDINGS.items():
+        source = {ending for ending in endings.split() if not laststand.is_test_path(f"a{ending}")}
+        can = tuple("yes" if source <= those else "no" for those in (runs, laststand.BROKEN.keys()))
+        assert said[name] == can, name
+
+
 def test_every_setting_is_documented_with_what_it_is_by_default():
     rows, built_in = table(SETTINGS_PAGE, "All settings"), laststand.BUILT_IN["settings"]
     assert set(rows) == set(laststand.SETTINGS)

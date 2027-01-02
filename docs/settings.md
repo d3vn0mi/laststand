@@ -9,7 +9,7 @@ You can set for good what you would otherwise type each time. There are two file
 [settings]
 exclude = ["*.lock", "/docs/api/", "migrations/"]  # no job may change these
 skip = ["ci"]                                      # we have that elsewhere
-code = [".vue"]                                    # these are source files, too
+code = [".gd"]                                     # these are source files, too
 max-commits = 8                                    # what we get reviewed in a day
 ```
 
@@ -60,11 +60,11 @@ They go by the names of the options, without the dashes in front.
 | `skip` | a list of kinds of jobs | yes | none |
 | `exclude` | a list of [patterns](#off-limits) | yes | none |
 | `focus` | a list of [patterns](#in-focus) | no | all files |
-| `code` | a list of file types that count as source, besides those that do anyway | yes | none |
+| `code` | a list of file types that count as source, besides [those that do anyway](how-it-works.md#languages) | yes | none |
 | `after-run` | a command that starts [when a run is over](scripts.md#when-a-run-is-over), or `false` for none | no | none |
 
 laststand never breaks files of a type that `code` has added, so work on them is
-[only ever *unverified*](how-it-works.md#tested). Perl and the scripts of other shells are the exception.
+[only ever *unverified*](how-it-works.md#tested).
 
 What you spend is not for a repository to say. If its file sets something that has a "no" here, laststand stops and
 tells you. `--yes`, `--again`, `--why`, `--json`, `--executor`, `--task` and `--write-task` can only be typed.

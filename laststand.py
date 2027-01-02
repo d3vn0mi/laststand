@@ -3180,8 +3180,8 @@ KEPT = (*INSTALLED, "target", "build", "obj", ".gradle", ".venv", ".tox", ".nox"
 BROKEN = {**dict.fromkeys((".sh", ".bash", ".zsh", ".ksh", ".pl", ".pm"),
                           "exit 1 # laststand broke this file on purpose\n"),
           **dict.fromkeys((".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte",
-                           ".go", ".rs", ".java", ".kt", ".scala", ".rb", ".php", ".c", ".cc", ".cpp", ".h", ".hpp",
-                           ".cs", ".swift", ".dart", ".lua", ".ex", ".exs"),
+                           ".go", ".rs", ".java", ".kt", ".scala", ".rb", ".php", ".c", ".cc", ".cpp", ".cxx", ".h",
+                           ".hh", ".hpp", ".hxx", ".cs", ".swift", ".dart", ".lua", ".ex", ".exs"),
                           "<?php laststand broke this file on purpose ((\n")}
 # Files that commonly decide how the tests are run, or which program runs them.
 TEST_SETUP_RE = re.compile(
@@ -4876,7 +4876,7 @@ EXAMPLE = """\
 #max-commits = 8
 
 # More types of files that are source code:
-#code = [".vue"]
+#code = [".gd"]
 
 # What follows only counts once whoever runs laststand has seen it, and has agreed.
 

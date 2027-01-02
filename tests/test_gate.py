@@ -246,6 +246,12 @@ def test_perl_stops_as_well(tested, calib, monkeypatch, tmp_path, load):
     assert (tmp_path / "folders").read_text() == "[here]\n[there]\n"
 
 
+@pytest.mark.parametrize("ending", ["c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx"])
+def test_c_and_cpp_can_be_broken_whatever_the_ending(ending):
+    """Tried with gcc and clang: the build ends, for a source file as well as for a header."""
+    assert laststand.can_break(f"src/cart.{ending}")
+
+
 @pytest.mark.parametrize("name", ["lib/env.fish", "lib/env.csh", "lib/env.ps1", "lib/env.cmake", "lib/env.zig"])
 def test_a_file_is_only_broken_if_all_that_loads_it_is_known_to_end(tested, calib, monkeypatch, name):
     """fish, csh and PowerShell go on, whatever stands in there. Of others nobody knows."""
