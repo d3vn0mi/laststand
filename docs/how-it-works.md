@@ -88,7 +88,8 @@ Work that cannot be *verified* still has to pass your tests. But whether they lo
 would have to break the file on purpose, and only does that if somebody knows what happens then.
 
 Shell scripts are those for sh, bash, zsh and ksh. `code` in the [settings](settings.md) adds other file types. They
-count like the languages in the last row.
+count like the languages in the last row. Two are left out on purpose: GDScript (`.gd`), because Godot projects also
+have the add-ons of others in them, and Visual Basic (`.vb`), where many files are written by a form designer.
 
 **Whether a file has a test goes by the names.** `cart_test.exs`, `Cart.Tests.ps1` and `TestCart.java` are about a file
 called `cart`, and so is each `cart` in a folder such as `tests` or `spec`. Upper and lower case do not matter, nor what
