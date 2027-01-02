@@ -308,9 +308,9 @@ Only what the tests vouch for lands: they pass with it, and fail once it is brok
 they look at a part of it. Here any file can be half done, and where no test looks nobody would notice. One more run of
 the tests can only vouch for one file, so there must not be a second one, apart from tests for it. To look at several,
 one after the other, would take as many runs, and finished work that waits for its own could miss the deadline. It would
-hardly ever help either: of 30 jobs in real runs that have changed something, none has changed more than one file of
+hardly ever help either: of 38 jobs in real runs that have changed something, none has changed more than one file of
 code. All else stays a patch, and so does what was stopped by the deadline or by Ctrl-C, when nobody waits for the
-tests any more.
+tests any more. Played again with these rules, the same patch and the same tests, the work of that best job lands.
 
 It has a verdict of its own. A note next to *verified* would have been less work, and no program would have to learn a
 new word. But people and programs go by that one word when they decide how closely to look. It says that a job is done,
