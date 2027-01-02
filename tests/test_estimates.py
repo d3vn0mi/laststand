@@ -82,6 +82,14 @@ def test_no_first_estimate_is_less_than_half_of_what_a_job_has_used():
     assert 0.9 < sum(times) / len(times) < 1.1
 
 
+@pytest.mark.parametrize("kind", ["arch", "bughunt", "commits", "docs", "review", "security", "tests"])
+def test_the_numbers_that_come_from_these_jobs_are_right_on_average(kind):
+    """For the other kinds there are too few jobs, or other numbers were no better."""
+    times = [tokens / laststand.base_tokens(task) for run in RUNS for task, _, tokens, *_ in jobs(run)
+             if task.kind == kind]
+    assert 0.8 < sum(times) / len(times) < 1.2
+
+
 @pytest.mark.parametrize("workers", [1, 2, 4, 8])
 @pytest.mark.parametrize("run", RUNS)
 def test_nor_is_what_a_run_thinks_after_its_first_jobs(tmp_path, run, workers):

@@ -126,6 +126,7 @@ def tests_for(*files):
 
 @pytest.mark.parametrize("there, about, known", [
     ("tests/test_x.py", "{}.py", True),
+    ("tests/TEST_X.PY", "{}.py", True),
     ("", "{}.py", False),
     ("tests/check.sh", "{}.ts", False),  # three jobs have each added a `test` of their own to package.json here
     ("web/x.test.js", "{}.tsx", True),  # the same tools run both
@@ -151,6 +152,13 @@ def test_all_other_jobs_go_on_while_the_first_tests_are_written(repo, calib, mon
     r = run(repo, calib, tests_for("a.ts", "b.ts", "c.py", "d.go", "e.go") + edits("f.ts"), 4)
     assert {"a.ts", "c.py", "d.go", "edit 1"} in team.together and len(r["jobs"]) == 6
     assert not any({"a.ts", "b.ts"} <= group or {"d.go", "e.go"} <= group for group in team.together)
+
+
+def test_tests_that_are_not_checked_out_have_shown_how_as_well(repo, calib, monkeypatch):
+    sh(repo, "sparse-checkout", "set", "src")
+    team = Team(monkeypatch, 2, pause=0.2)
+    run(repo, calib, tests_for("src/a.py", "src/b.py"), 2)
+    assert not (repo / "tests").exists() and team.peak == 2
 
 
 def test_a_job_that_has_written_no_test_has_not_shown_the_others_how(repo, calib, monkeypatch):

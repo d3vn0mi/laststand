@@ -1222,6 +1222,7 @@ def test_what_has_landed_lands_only_once_if_the_run_crashes_right_after_that(tes
     assert r["stop"].startswith("crashed: OSError") and len(times) == 2 and times[0] == times[1]
     assert verdicts(r) == {"edit 1": verdict} and statuses(r)["edit 1"].startswith("ok (committed, tests pass")
     assert len(sh(tested, "log", "--format=%s", f"main..{r['branch']}").splitlines()) == 1
+    assert list(r["jobs"][0]["files"]) == ["src/1.py"]
 
 
 @pytest.mark.parametrize("name, text, told", [

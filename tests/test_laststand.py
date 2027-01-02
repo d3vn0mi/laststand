@@ -356,7 +356,7 @@ def learned(tmp_path, *rows):
     ([], 1.0), ([0.1], 1.0), ([9], 1.0), ([9, 1], 1.0),  # a single job that is out of the ordinary changes nothing
     ([3, 3], 2.0), ([0.5, 0.5], 0.75), ([3, 3, 3], 3.0), ([1, 2, 3, 4, 5], 2.0),
     ([9, 9, 9], 4.0), ([0.1, 0.1, 0.1], 0.25),  # never more than four times as much, or as little
-    ([9] * 20 + [1] * 20, 1.0),  # only the last twenty count
+    ([9] * 30 + [1] * 20, 1.0),  # only the last twenty count
 ])
 def test_what_jobs_need_is_known_after_three_of_them(tmp_path, times, ratio):
     assert learned(tmp_path, *needed(*times)).ratio("tests", "opus") == pytest.approx(ratio, abs=0.001)
