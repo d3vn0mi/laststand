@@ -49,7 +49,7 @@ except ImportError:  # Windows
     import msvcrt
 
 WINDOWS = os.name == "nt"
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 HOME = Path(os.environ.get("LASTSTAND_HOME") or Path.home() / ".laststand").expanduser().absolute()
 MIN_CLAUDE = (2, 1, 248)  # first Claude Code release with --restricted
 MIN_NAMED = (2, 1, 286)  # the first one that never calls an API account a plan. A [login.NAME] has to be sure of that

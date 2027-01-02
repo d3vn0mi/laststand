@@ -10,12 +10,6 @@ settled.
 
 ### Added
 
-- `scan`, `plan`, `run` and `clean` take several repositories, such as
-  `laststand run ~/code/shop ~/code/site -b 3M --deadline 2h`. The budget, the deadline, the limit of commits and the
-  question are for all of them together. They get their turns one after the other, and what one does not need goes on to
-  the next.
-  [Several repositories](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#several-repositories) has
-  the rules.
 - `[login.NAME]` in your own `config.toml` says which login of Claude Code pays for which repositories, such as a plan
   for work and one of your own. A run can go over repositories of both, and no session ever goes through another login
   than the one that you have named.
@@ -28,6 +22,19 @@ settled.
 
 - `--no-config`, and laststand without a command, look for logins in your `config.toml`. They end with a message if they
   cannot read it, or if it has a mistake in it and the word `login`.
+
+## [0.4.0] - 2027-01-02
+
+One call now covers several repositories, with one budget and one question for all of them.
+
+### Added
+
+- `scan`, `plan`, `run` and `clean` take several repositories, such as
+  `laststand run ~/code/shop ~/code/site -b 3M --deadline 2h`. The budget, the deadline, the limit of commits and the
+  question are for all of them together. They get their turns one after the other, and what one does not need goes on to
+  the next.
+  [Several repositories](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#several-repositories) has
+  the rules.
 
 ### Fixed
 

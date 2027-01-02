@@ -33,7 +33,7 @@ body:
     attributes:
       label: Versions
       description: What `laststand --version`, `claude --version`, `python3 --version` and `git --version` print.
-      placeholder: "laststand 0.3.1, Claude Code 2.1.358, Python 3.13, git 2.47"
+      placeholder: "laststand 0.4.0, Claude Code 2.1.358, Python 3.13, git 2.47"
     validations:
       required: true
 
