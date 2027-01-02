@@ -203,8 +203,9 @@ three, and all three are true.
 **What it got wrong.**
 
 - More than half of the money, 31 cents, went to a job of which nothing landed: a bug hunt by Opus, which reached its
-  cost cap. Its work is a patch next to the report. We applied it, and all tests pass. Twelve of its new tests fail
-  without its changes. One shows that a rule took `notmshta.exe` for `mshta.exe`.
+  cost cap. Its work is a patch next to the report. We applied it, and all tests pass. Since 0.6, such work lands by
+  itself, marked as unfinished, if your tests look at it. Twelve of its new tests fail without its changes. One shows
+  that a rule took `notmshta.exe` for `mshta.exe`.
 - The new README corrects an example that had no effect. But it also leaves out a table of all event IDs, and the
   badge with the author's name. It counts as unverified, since no test looks at it.
 - "Review last 10 commits" only saw two of them, because one is so long that the rest did not fit into the prompt.
