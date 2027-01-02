@@ -19,8 +19,8 @@ settled.
   *verified*. Now each editing job is asked to begin its answer with `UNFINISHED:` in that case. What would be
   *verified* counts as *unfinished* then, and if nothing has changed at all, the job has failed. The status of all
   other work says that something is missing. Such jobs can be offered again, and laststand does not learn from them that
-  so few tokens are enough. [Tested](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#tested) has
-  the rules.
+  so few tokens are enough. A model can also write this without need, and then a finished job is offered again.
+  [Tested](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#tested) has the rules.
 - Runs in which all jobs have failed no longer count as some of the last 20 that laststand looks back on. After 20 of
   them in a row, for example without a connection, it had forgotten what was done before, and offered it again.
 

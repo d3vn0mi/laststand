@@ -309,7 +309,9 @@ and some stop in time. So each editing job is asked to begin its answer with `UN
 is still to do. No change was cut off there, so its work lands by the same rules as finished work. But what would be
 *verified* counts as *unfinished*, and if it is *unverified* or parked, the status says both. A job that has changed
 nothing by then has failed. laststand knows this only from the job itself: if its answer does not say so, it counts as
-finished.
+finished. A model can also write that line without need. One had finished a README, and only wanted to say that it had
+not run the tests. Then the job is offered again once you have taken its work over, and `--skip` with its id leaves it
+out.
 
 After two failures in a row laststand also runs the tests without any new work. If they fail then too, it is not the
 jobs' fault. Maybe a server is down that they need. No other editing job starts then, because its work could not land.

@@ -338,3 +338,10 @@ If such a job has changed nothing, it has failed, like one that was stopped befo
 it again, unless an earlier one has done it. That has a price: one that never gets done costs something each time, and
 can keep others from their turn. But the other way would be worse. A job would count as done that says itself that it is
 not, and nobody would hear of it again. This one you can see in each report, and leave out by its id.
+
+Models mostly do as they are asked. In three real runs with Haiku, all three jobs that ended early have written the
+line, and six of seven finished ones have left it out. The seventh had written a README. Its line said that nothing was
+left to do there, but that it had not run the tests. That is no reason for the line, and the job had been told so. No
+pattern can sort this out: a job that is half done can begin with the same words, if nothing is left in one file, but
+something in the next. So both count as unfinished, and now and then a finished job is offered again. Of the two
+mistakes, this is the cheaper one.
