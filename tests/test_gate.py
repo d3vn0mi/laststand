@@ -17,7 +17,7 @@ import pytest
 import laststand
 from conftest import NORMAL, QUIET, gone, only_checkout, patch_of, picture, records, report, sh, until, write
 from laststand import WINDOWS, Result, build_tasks, execute, parse_budget, price, scan
-from test_parallel import Team, edits, reports, statuses, tests_for
+from test_parallel import Team, edits, new_tests, reports, statuses
 from test_settings import excluding
 
 PYTHON = f'"{sys.executable}"'
@@ -1298,7 +1298,7 @@ def test_the_first_tests_in_a_language_do_not_have_to_be_finished(tested, calib,
     def job(folder, prompt, live):
         return half(folder, prompt, live) if prompt == "a.ts" else write(folder, f"{prompt[0]}.test.ts", "x\n")
     team = Team(monkeypatch, 2 if known else 1, work=job, start=2)
-    r = run(tested, calib, tests_for("a.ts", "b.ts", "c.ts"), 2, test=command)
+    r = run(tested, calib, new_tests("a.ts", "b.ts", "c.ts"), 2, test=command)
     assert list(verdicts(r).values()) == ["unfinished" if known else "failed", "verified", "verified"]
     assert team.together[0] == {"a.ts"} and team.peak == (2 if known else 1)
 
