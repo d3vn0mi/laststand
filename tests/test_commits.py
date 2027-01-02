@@ -116,6 +116,24 @@ def test_the_last_job_reads_all_commits_of_the_run(repo, calib, monkeypatch, wor
     assert only_checkout(repo)
 
 
+def test_the_last_job_is_told_what_is_not_finished(repo, calib, monkeypatch):
+    write(repo, "check.py", "import pathlib\nfor f in pathlib.Path('src').glob('*.py'):\n"
+                            "    compile(f.read_text(), str(f), 'exec')\n")
+    sh(repo, "add", "-A")
+    sh(repo, "commit", "-q", "-m", "check")
+
+    def job(folder, prompt, live):
+        makes_a_file(folder, prompt, live)
+        return Result(False, 5000, 0.02, error="stopped at its cost cap") if prompt == "edit 1" else None
+    _, told = prompts(monkeypatch, job)
+    r = run(repo, calib, [review(), *edits("a", "b")], test=f'"{sys.executable}" check.py')
+    half, whole, _ = r["jobs"]
+    asked, _, listed = told[-1][0].partition("\n\n1. ")
+    assert listed.startswith(f"{half['commit'][:10]} edit 1: ok (committed, tests pass, but it is unfinished: stopped "
+                             f"at its cost cap)\n2. {whole['commit'][:10]} edit 2: ok (committed, tests pass)\n")
+    assert "whether what an unfinished one has changed makes sense without the rest" in asked
+
+
 def test_it_says_nothing_about_who_has_made_them(repo, calib, monkeypatch):
     _, told = prompts(monkeypatch)
     r = run(repo, calib, [review(), *edits("a")])
@@ -339,7 +357,8 @@ def test_half_a_review_is_no_place_to_start(repo, calib, monkeypatch, text):
     assert "What the review says" not in report(repo) and bool(r["jobs"][-1]["output"]) == bool(text)
     if text:
         said = (laststand.state_dir(repo) / r["jobs"][-1]["output"]).read_text("utf-8")
-        assert said == f"{REVIEW}\n\n(This may not be all of it. The job has failed: stopped at its cap.)\n\n{text}\n"
+        cut = "(This may not be all of it. The session has failed: stopped at its cap.)"
+        assert said == f"{REVIEW}\n\n{cut}\n\n{text}\n"
 
 
 def test_a_mock_run_has_it_too(repo, calib):
@@ -418,7 +437,7 @@ def test_the_review_comes_last_in_the_plan(busy, capsys):
 def test_money_that_the_limit_sets_free_buys_better_models(busy, capsys):
     """Fewer jobs share the same budget."""
     def models(commits):
-        rows = edits_in(plan(capsys, busy, "-b", "100k", "--max-commits", commits)[1])
+        rows = edits_in(plan(capsys, busy, "-b", "200k", "--max-commits", commits)[1])
         return [model for row in rows for model in laststand.MODELS if f" ({model}, " in row]
     assert models("3") == ["opus"] * 3 and "haiku" in models("100")
 
@@ -432,11 +451,11 @@ def test_a_small_budget_goes_to_a_job_and_not_to_a_review_of_nothing(tmp_path, c
     sh(root, "init", "-q", "-b", "main")
     sh(root, "add", "-A")
     sh(root, "commit", "-q", "-m", "init")
-    _, rows, standby = plan(capsys, root, "-b", "100k", "--models", "haiku")
+    _, rows, standby = plan(capsys, root, "-b", "120k", "--models", "haiku")
     assert len(rows) == 1 and "Bug hunt" in rows[0] and REVIEW in standby
-    _, rows, _ = plan(capsys, root, "-b", "220k", "--models", "haiku")
+    _, rows, _ = plan(capsys, root, "-b", "260k", "--models", "haiku")
     assert [("Bug hunt" in row, REVIEW in row) for row in rows] == [(True, False), (True, False), (False, True)]
-    assert "16.4k" in rows[-1]  # for these two commits, and not for the 15 that it could be
+    assert "23.4k" in rows[-1]  # for these two commits, and not for the 15 that it could be
 
 
 def test_it_is_on_standby_if_only_a_job_on_standby_makes_a_commit(tmp_path, capsys):
@@ -447,8 +466,8 @@ def test_it_is_on_standby_if_only_a_job_on_standby_makes_a_commit(tmp_path, caps
     sh(root, "init", "-q", "-b", "main")
     sh(root, "add", "-A")
     sh(root, "commit", "-q", "-m", "init")
-    _, rows, standby = plan(capsys, root, "-b", "60k", "--models", "haiku", "--task", "one")
-    assert [" one (" in row for row in rows] == [True]
+    _, rows, standby = plan(capsys, root, "-b", "80k", "--models", "haiku", "--task", "one")
+    assert [" one (" in row for row in rows] == [True, False] and not edits_in(rows)
     assert "Write README" in standby and REVIEW in standby.splitlines()[-1]
 
 

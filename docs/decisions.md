@@ -295,3 +295,33 @@ folder of their own, which has a variable as well. So laststand sets both to the
 that does not run out need not be used up.
 
 It is called a login and not an account, because on a computer an account can also be that of its user.
+
+## 20. Work that is not finished lands if the tests vouch for it (2027-01-02)
+
+Until 0.5 it never did, because nobody knows what was still to come. Then the best job of a real run was stopped at its
+cap. All tests passed with its work, but it was only a patch. Most of the fixes that went into that project in the end
+came out of it, by hand. A day earlier, the same had happened to the most expensive job of [another
+run](use-cases.md#and-in-a-real-project). And it takes no cap: a run in burn mode can go on until the usage limit, and
+that stops all jobs which are at work. What they have done by then is paid for.
+
+Only what the tests vouch for lands: they pass with it, and fail once it is broken. If work is done, it is enough that
+they look at a part of it. Here any file can be half done, and where no test looks nobody would notice. One more run of
+the tests can only vouch for one file, so there must not be a second one, apart from tests for it. To look at several,
+one after the other, would take as many runs, and finished work that waits for its own could miss the deadline. It would
+hardly ever help either: of 38 jobs in real runs that have changed something, none has changed more than one file of
+code. All else stays a patch, and so does what was stopped by the deadline or by Ctrl-C, when nobody waits for the
+tests any more. The work of that best job lands with these rules: we have played it again, with the same patch and the
+same tests.
+
+It has a verdict of its own. A note next to *verified* would have been less work, and no program would have to learn a
+new word. But people and programs go by that one word when they decide how closely to look. It says that a job is done,
+and that the tests look at its work. Here, only the second half is true.
+
+The tests can still miss that something is only half done. So each job is told that it can be stopped, and that it
+should finish one change before the next. Each has a commit of its own, which can be taken back alone. And the review
+at the end is asked whether the work makes sense without the rest.
+
+Two other ways were considered. A job could go on with a higher cap. But Claude Code takes a cap in dollars only when a
+session starts, and the money may be meant for other jobs. Or a second session could finish the work. But that would
+have to read everything again, and nobody has agreed to pay for it. So the next run offers the job again, once somebody
+has decided what to do with the first half.

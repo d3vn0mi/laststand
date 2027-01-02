@@ -8,6 +8,35 @@ settled.
 
 ## [Unreleased]
 
+### Changed
+
+- Work of a job that was stopped, for example at its cap or by your usage limit, now lands if it is in a single file
+  that your tests look at: they pass with it, and fail once it is broken. Before, it was only ever kept as a patch. It
+  counts as *unfinished*: the status, the report and the title of the commit say so. Once you have taken that work over,
+  or have thrown it away, a later run can offer the job again.
+  [Tested](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#tested) has the rules.
+- Programs that read the record of a run or `run --json` can find a new `verdict`, `unfinished`.
+- First estimates are closer to what jobs really need: higher ones for `tests`, `bughunt`, `security`, `docs`, `review`,
+  `commits` and `arch`. Of 52 real jobs, 11 had used at least twice what they were thought to need before anything is
+  learned, and twice as much can be their cap. Now none has. A plan for a small budget can have fewer jobs, or cheaper
+  models: what it buys is better known.
+- laststand still learns from your jobs how much they really need, but a single one that is out of the ordinary no
+  longer moves the estimates of all others. What holds on your machine is known after three.
+  [Learning](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#learning) has the rule.
+- The history keeps the size of what a job was about, and no longer what laststand had thought of it. If you change
+  `tokens` or `per-token` of a job in a settings file, what was learned with the old numbers does not correct the new
+  ones. What older versions have written there goes on counting for prices and speeds, but not for sizes.
+
+### Fixed
+
+- The first tests in a language are now the work of one job, also if the repository has tests in another one. Before,
+  any test was enough to switch this rule off. With a shell script in `tests/`, for example, several jobs could write
+  the first tests of a TypeScript project at the same time. Then each adds its own `test` to `package.json`, and only
+  one of them can land.
+- An estimate that is far too low no longer stays so. A job that was cut off counts for what is learned if it had used
+  more than its estimate, as the page has always said. Before, it only did so if it had used more than the number that
+  laststand starts from.
+
 ## [0.5.0] - 2027-01-02
 
 Your own `config.toml` can now say which login of Claude Code pays for which repositories.

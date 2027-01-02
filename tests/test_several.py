@@ -701,6 +701,27 @@ def branches(root):
             if name.startswith("laststand")]
 
 
+def test_kinds_of_the_same_name_go_by_the_numbers_of_their_repository(tmp_path, capsys, monkeypatch):
+    """What such jobs need in the first one says nothing about the second. All jobs there would be cut off."""
+    numbers, needs = {"small": 20_000, "big": 100_000}, {"small": 20_000, "big": 105_000}
+    roots = [sized(tmp_path, name, 3, **{"laststand.toml": (
+        f'[job.port]\nfiles = ["src/m*.py"]\nprompt = "Port `{{path}}` of {name}."\nwrite = true\n'
+        f"tokens = {numbers[name]}\nper-token = 0\n")}) for name in numbers]
+    for root in roots:
+        laststand.settings({"cmd": "run"}, root, ask=lambda text: True)  # the user has read it, and agrees
+
+    def port(folder, prompt, live):
+        needed = needs["small" if "small" in prompt else "big"]
+        if live.max_tokens < needed:
+            return Result(False, int(live.max_tokens), 0.01, error="stopped at its cap")
+        write(folder, f"{re.search('m[0-9]', prompt)[0]}.txt", "done\n")
+        return Result(True, needed, 0.01, "done")
+    Team(monkeypatch, work=port)
+    code, r, err = ran(capsys, *roots, "-b", "420k", "--only", "port", "--models", "opus")
+    assert [[j["verdict"] for j in one["jobs"]] for one in r["repositories"]] == [["unverified"] * 3] * 2
+    assert [row["numbers"] for row in laststand.Calibration().rows] == [[20_000, 0]] * 3 + [[100_000, 0]] * 3
+
+
 def test_each_repository_gets_a_branch_and_a_report_of_its_own(tmp_path, capsys, monkeypatch, turns):
     big, small = sized(tmp_path, "big", 4), sized(tmp_path, "small", 1)
     Team(monkeypatch, work=todo)
@@ -818,7 +839,7 @@ def test_the_limit_that_has_ended_it_is_the_one_that_is_named(tmp_path, capsys, 
 
 
 def test_what_the_jobs_of_one_have_taken_counts_for_those_of_the_next(tmp_path, capsys, monkeypatch):
-    roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))]
+    roots = [sized(tmp_path, name, count) for name, count in (("one", 3), ("two", 4))]
     Team(monkeypatch, work=todo)
     options = "-b", "2M", "--only", "todo", "--models", "opus"
     _, plan, _ = planned(capsys, *roots, *options)

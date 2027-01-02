@@ -597,8 +597,8 @@ def test_a_run_learns_from_its_own_jobs_too(shop, calib, monkeypatch, trial, the
         if "[1] ok" in line or "[1] parked" in line:
             known.set()
     r = judged(shop, calib, monkeypatch, trial, work=job, say=listen, tasks=[
-        Task(f"{kind}-{n}", kind, f"{kind} {n}", n, 1000, write=True, file=f"src/{n}.py")
-        for kind, n in (("bughunt", "a"), ("bughunt", "b"), ("bughunt", "c"), ("todo", "d"))])
+        Task(f"{kind}-{n}", kind, f"{kind} {n}", n, size, write=True, file=f"src/{n}.py")  # all four cost the same
+        for n, kind, size in (*((n, "bughunt", 1000) for n in "abc"), ("d", "todo", 4050))])
     assert ", ".join(j["title"] for j in r["jobs"]) == f"bughunt a, bughunt b, {then}"
 
 
@@ -611,6 +611,122 @@ def test_only_work_that_does_not_pass_the_tests_counts_against_a_kind(shop, cali
     r = judged(shop, calib, monkeypatch, trial)
     assert {j["verdict"] for j in r["jobs"]} == {verdict}
     assert [good for *_, good in Past(scan(shop)).fared] == fared
+
+
+def half(folder, prompt, live):
+    """It is stopped once it has changed a first line."""
+    works(folder, prompt, live)
+    return Result(False, 5000, 0.02, error="stopped at its cost cap")
+
+
+def decide(root, r, then):
+    """The user takes over what a run has done, or throws it away. Or waits with that."""
+    if then == "merge":
+        sh(root, "merge", "-q", r["branch"])
+    elif then == "squash":
+        sh(root, "merge", "-q", "--squash", r["branch"])
+        sh(root, "commit", "-q", "-m", "all of it")
+    if then != "wait":
+        sh(root, "branch", "-D", r["branch"])
+
+
+@pytest.mark.parametrize("then, fared", [
+    ("wait", []), ("merge", [True] * 3), ("squash", [True] * 3), ("throw away", [False] * 3),
+])
+def test_what_is_not_finished_is_offered_again_once_the_user_has_decided(shop, calib, monkeypatch, then, fared):
+    """Only that decision says whether such jobs are worth it here. That the tests pass does not: half of a job is not
+    what was paid for."""
+    r = judged(shop, calib, monkeypatch, Trial(), work=half)
+    ids = {j["id"] for j in r["jobs"] if j["verdict"] == "unfinished"}
+    decide(shop, r, then)
+    jobs, why = offered(shop)
+    assert len(ids) == 3 and ids & set(jobs) == (ids if then != "wait" else set())
+    assert {why.get(tid) for tid in ids} == {f"waits for your review on {r['branch']}" if then == "wait" else None}
+    assert [good for *_, good in Past(scan(shop)).fared] == fared
+
+
+def test_unfinished_tests_wait_too_although_they_are_in_a_file_of_their_own(shop, calib, monkeypatch):
+    """The commit does not say which file they are about."""
+    def job(folder, prompt, live):
+        write(folder, "tests/test_all.py", f"# {len(list(folder.glob('tests/*')))}\n")
+        return half(folder, "", live)
+    tasks = [t for t in offered(shop)[0].values() if t.kind == "tests" and t.file == "src/a.py"]
+    r = judged(shop, calib, monkeypatch, Trial(), tasks, work=job)
+    [job] = r["jobs"]
+    assert (job["verdict"], list(job["files"])) == ("unfinished", ["tests/test_all.py"])
+    assert offered(shop)[1][job["id"]] == f"waits for your review on {r['branch']}"
+    decide(shop, r, "throw away")
+    assert job["id"] in offered(shop)[0]
+
+
+@pytest.mark.parametrize("about, name, text", [
+    ("src/a.py", "tests/test_a.py", "def test_f0():\n    pass\n"),
+    ("src/d.rs", "src/d.rs", "fn f() {}\n" * 30 + "#[cfg(test)]\nmod tests {}\n"),
+])
+@pytest.mark.parametrize("then", ["wait", "merge", "squash", "throw away"])
+def test_unfinished_tests_are_offered_again_although_the_file_has_some_now(shop, calib, monkeypatch, then, about, name,
+                                                                           text):
+    """Until such a job has ended well. After that, a file that has tests needs none, as always."""
+    write(shop, "src/d.rs", "fn f() {}\n" * 30)
+    commit(shop)
+
+    def job(folder, prompt, live):
+        write(folder, name, text)
+        return Result(False, 5000, 0.02, error="stopped at its cost cap")
+    [task] = [t for t in offered(shop)[0].values() if (t.kind, t.file) == ("tests", about)]
+    r = judged(shop, calib, monkeypatch, Trial(), [task], work=job)
+    decide(shop, r, then)
+    jobs, why = offered(shop)
+    assert (task.id in jobs) == (then != "wait") and (task.id in why) == (then == "wait")
+    if then in ("merge", "squash"):
+        assert [j["verdict"] for j in judged(shop, calib, monkeypatch, Trial(), [task], work=lambda *_: None)["jobs"]
+                ] == ["unchanged"]
+    elif then == "throw away":  # the user writes some themselves
+        write(shop, name, f"{text}\n")
+        commit(shop)
+    assert task.id not in offered(shop)[0]
+
+
+@pytest.mark.parametrize("fates, again", [
+    ("merge, throw away", True), ("merge, throw away, throw away", True), ("squash, throw away", True),
+    ("throw away, merge", True), ("merge, wait", False),
+])
+def test_tests_that_were_taken_over_half_done_are_not_enough_whatever_became_of_later_ones(shop, calib, monkeypatch,
+                                                                                           fates, again):
+    [task] = [t for t in offered(shop)[0].values() if (t.kind, t.file) == ("tests", "src/a.py")]
+
+    def once(name, text):
+        def job(folder, prompt, live):
+            write(folder, name, text)
+            return Result(False, 5000, 0.02, error="stopped at its cost cap")
+        return judged(shop, calib, monkeypatch, Trial(), [task], work=job)
+    for n, then in enumerate(fates.split(", ")):
+        decide(shop, once(f"tests/test_more_{n}.py" if then == "throw away" else "tests/test_a.py", f"# {n}\n"), then)
+    assert (task.id in offered(shop)[0]) == again
+
+
+@pytest.mark.parametrize("first", ["verified", "unfinished"])
+def test_what_waits_for_the_user_goes_on_waiting_if_a_later_run_has_not_finished_it(shop, calib, monkeypatch, first):
+    """As after --again. There are two branches with tests for that file, and the user has only decided about one."""
+    [task] = [t for t in offered(shop)[0].values() if (t.kind, t.file) == ("tests", "src/a.py")]
+
+    def once(ok):
+        def job(folder, prompt, live):
+            write(folder, "tests/test_all.py", f"# {ok}\n")
+            return Result(ok, 5000, 0.02, error="stopped at its cost cap")
+        return judged(shop, calib, monkeypatch, Trial(), [task], work=job)
+    r = once(first == "verified")
+    assert [j["verdict"] for j in r["jobs"]] == [first]
+    decide(shop, once(False), "throw away")
+    assert offered(shop)[1][task.id] == f"waits for your review on {r['branch']}"
+
+
+def test_a_job_that_was_done_before_is_offered_again_if_the_last_run_has_not_finished_it(shop, calib, monkeypatch):
+    """As after --again: all three were done, and little has changed since."""
+    done = {j["id"] for j in do(shop, calib, monkeypatch, "todo", work=lambda *_: None)["jobs"]}
+    assert len(done) == 3 and not done & set(offered(shop)[0])
+    decide(shop, judged(shop, calib, monkeypatch, Trial(), work=half), "merge")
+    assert done <= set(offered(shop)[0])
 
 
 @pytest.mark.parametrize("error", [laststand.Misfit("another job has changed a.py"), RuntimeError("git has failed")])
@@ -840,8 +956,8 @@ def test_a_repository_without_tests_does_not_drift_away_from_editing(shop, calib
 
 
 def test_estimates_are_those_of_the_model(tmp_path):
-    rows = [dict(kind="tests", model=m, est=1000, tokens=n, usd=0.01, ok=True)
-            for m, n in (("haiku", 2000), ("haiku", 2000), ("opus", 500))]
+    rows = [dict(kind="tests", model=m, guess=1000, tokens=n, usd=0.01, ok=True)
+            for m, n in [("haiku", 2000)] * 6 + [("opus", 500)] * 3]
     calib = laststand.Calibration(tmp_path / "history.jsonl")
     for row in rows:
         calib.record(**row)
@@ -909,7 +1025,8 @@ def test_scan_shows_every_job_and_says_which_are_not_offered(shop, calib, monkey
 def test_why_a_job_has_its_value_and_its_size(shop, calib, monkeypatch, capsys):
     assert "value" not in cli(capsys, "plan", shop, "-b", "$0.0001", "--why")[1]  # not enough for a single one
     past = past_with(*[("todo", "haiku", "rejected")] * 4)
-    calib.record(kind="todo", model="haiku", est=1000, tokens=3000, usd=0.01, ok=True)
+    for _ in range(3):
+        calib.record(kind="todo", model="haiku", guess=1000, tokens=3000, usd=0.01, ok=True)
     tasks = build_tasks(scan(shop))
     price(tasks, "find bugs", parse_budget("20M"), ["haiku", "opus"], calib, past=past)
     for t in tasks:

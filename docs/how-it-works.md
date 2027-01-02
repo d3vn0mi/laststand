@@ -48,21 +48,22 @@ targets. Each finding turns into a job:
 
 | Kind | Edits | One job per | Worth | Cost: tokens per start | plus, per token of the target |
 |---|---|---|---|---|---|
-| `tests` | yes | source file of 20 lines or more without a test named after it or a Rust `#[cfg(test)]` attribute | 60 | 8,000 | 9.5 |
+| `tests` | yes | source file of 20 lines or more without a test named after it or a Rust `#[cfg(test)]` attribute | 60 | 21,000 | 9.5 |
 | `todo` | yes | source file with TODO, FIXME, HACK or XXX | 45 | 6,000 | 4.0 |
-| `bughunt` | yes | busy source file of 50 lines or more | 70 | 6,000 | 4.2 |
+| `bughunt` | yes | busy source file of 50 lines or more | 70 | 18,000 | 4.2 |
 | `refactor` | yes | source file of 300 lines or more | 30 | 6,000 | 7.5 |
-| `docs` | yes | repository | 40 | 10,000 | 2.2 |
+| `docs` | yes | repository | 40 | 29,000 | 2.2 |
 | `ci` | yes | repository without CI | 35 | 6,000 | 0.15 |
-| `security` | no | repository | 65 | 6,000 | 1.1 |
+| `security` | no | repository | 65 | 18,000 | 1.1 |
 | `deps` | no | repository with a dependency manifest | 30 | 6,000 | 1.0 |
-| `review` | no | uncommitted changes, or else up to 10 commits: those since the last review | 55 | 8,000 | 2.2 |
-| `commits` | no | run that makes commits: [a review of them](#reviewed) | 80 | 12,000 | 2.2 |
-| `arch` | no | repository with 5 source files or more | 35 | 6,000 | 0.7 |
+| `review` | no | uncommitted changes, or else up to 10 commits: those since the last review | 55 | 14,000 | 2.2 |
+| `commits` | no | run that makes commits: [a review of them](#reviewed) | 80 | 19,000 | 2.2 |
+| `arch` | no | repository with 5 source files or more | 35 | 25,000 | 0.7 |
 | `custom` | your choice | `--task` or `--write-task` | 80 | 10,000 | 1.0 |
 
-The costs were fitted to real jobs with Haiku 5.5 on 2026-12-28, 20 in all. They are only the starting point: see
-[Learning](#learning).
+The costs go by 52 real jobs in four repositories, on 2026-12-29 and 2026-12-30, most of them with Haiku 5.5. None of
+them has used twice as much. But four were cut off at their caps, and nobody knows what those would have needed. They
+are only the starting point: see [Learning](#learning).
 
 [Settings](settings.md) can put files off limits, leave out kinds of jobs, and add file types that count as source.
 They can also change the numbers in this table, and describe [kinds of your own](jobs.md).
@@ -82,11 +83,14 @@ A run does not buy what an earlier one has already done. A job is not offered ag
   line of a manifest has changed. What the run itself has changed does not count.
 
 The second rule also goes for work that you have thrown away, since it would probably come out the same. Jobs that have
-failed or were parked are offered again, and so is everything that you ask for with `--task` or `--write-task`. What
-`--smart` proposes is not compared with earlier runs either. The review of recent commits only covers those that have
-arrived since the last one, up to ten, and not those of the run itself, which has reviewed them. It leaves out folders
-that [another login](settings.md#several-logins) is there for. If their diff has more than 200,000 characters, it only
-gets the beginning, with the newest commits, and is asked to say what it has seen. A file with a new name is a new file.
+failed or were parked are offered again, and so is everything that you ask for with `--task` or `--write-task`. A job
+that is [not finished](#tested) is offered again once you have taken over what it has done, or have thrown it away. So a
+`tests` job can come back although some of its tests are there by then. It may not if you have changed those while
+taking them over: then they could just as well be yours. What `--smart` proposes is not compared with earlier runs
+either. The review of recent commits only covers those that have arrived since the last one, up to ten, and not those of
+the run itself, which has reviewed them. It leaves out folders that [another login](settings.md#several-logins) is there
+for. If their diff has more than 200,000 characters, it only gets the beginning, with the newest commits, and is asked
+to say what it has seen. A file with a new name is a new file.
 
 A job of [your own kinds](jobs.md) looks at the file that its line names. If it names none, the job is done for good,
 until the line says something else. One without a line is about the whole repository.
@@ -119,8 +123,8 @@ worth = worth of its kind x signal x goal x 0.85^n x quality^difficulty x result
 
 A job was **good** if its work is *verified*, and **bad** if your tests fail with it, or if it has changed a file that
 is off limits. Once you have decided, only that counts: it was good if you have taken the work over, and bad if you have
-deleted the branch without that. Everything else says nothing about other jobs: work that nobody has judged yet, or that
-was parked for another reason, jobs that have found nothing to change, and reports.
+deleted the branch without that. Everything else says nothing about other jobs: work that nobody has judged yet, that is
+not finished, or that was parked for another reason, jobs that have found nothing to change, and reports.
 
 You have taken work over if a branch of yours, or one of a remote, has its commit, or one that leaves a file of it
 exactly as the job or the whole run has left it. After a merge that is always so, and mostly after a rebase, a squash or
@@ -213,9 +217,10 @@ repository again meanwhile, git does not know the old copies any more. Then they
 Two jobs that may edit never work on the same file at the same time. The built-in jobs are about one file each, and
 wait until another one on that file has ended. A job that may edit but names no file, such as one that you have typed
 or that `--smart` has proposed, could change any of them, so no other editing job runs beside it. While a repository
-has no tests at all, only one job at a time writes some, because the first one decides how they are set up. After that,
-only those for files of the same name wait for each other: the tests of `api/utils.py` and `web/utils.py` could end up
-in one file. Jobs that only read never have to wait for any of these.
+has no tests in a language, only one job at a time writes some in it, because the first one decides how they are set
+up, in `package.json` for example. JavaScript and TypeScript count as one language here, and so do those of the JVM.
+After that, only those for files of the same name wait for each other: the tests of `api/utils.py` and `web/utils.py`
+could end up in one file. Jobs that only read never have to wait for any of these.
 
 Still, a job can change more than the file it is about. When it is done, laststand puts its changes together with what
 others have committed meanwhile, file by file and line by line, as `git merge` would. If two of them have changed the
@@ -282,16 +287,25 @@ the tests always see everything together. Two jobs can each pass them alone, and
 Other jobs go on meanwhile, but none on the same file. With a deadline, an editing job only starts if there is time left
 for its tests as well.
 
-Work that is not finished is tested too, for example that of a job that was stopped at its cap. It never lands, because
-nobody knows what was still to come. But the status of the job says whether your tests pass with it. That helps you to
-decide whether its patch is of any use.
+**Work that is not finished is tested as well.** A job can be stopped at its cap or by your usage limit, and what it
+has done by then is paid for. It lands as *unfinished* if it has changed a single file, and your tests show that they
+look at that one: they pass with it, and fail once it is broken. In a second file there could be half a change that no
+test notices. Only tests may come along, if nothing was taken out of those that you had, and files in which no line has
+changed, such as new ones that are empty. All code in a folder such as `tests`, `spec` or `testing` counts as tests.
+
+The status says what has stopped the job, and the title of the commit ends with `(unfinished)`. See whether it makes
+sense without the rest, because your tests only notice what they check. Each editing job is told that it can be stopped
+at any time: it should begin with what matters most, and finish each change before the next one.
+
+All other work that is not finished is kept as a patch, and the status says what the tests have found. After the
+deadline or Ctrl-C they do not run any more: what they have not looked at by then stays a patch.
 
 After two failures in a row laststand also runs the tests without any new work. If they fail then too, it is not the
 jobs' fault. Maybe a server is down that they need. No other editing job starts then, because its work could not land.
 
 **Verified means two things: your tests pass with this work, and they fail once the code that it has changed is
 broken.** For that, laststand runs them a second time. So at least one of them looks at that code, or at a part of it if
-the job has changed several files. All other work that lands is *unverified*, and its status says why:
+the job has changed several files. All other finished work that lands is *unverified*, and its status says why:
 
 - The tests pass all the same. They never look at that code. Or the job has only written tests, and nothing runs them.
 - laststand cannot tell. The job has changed something else than code, such as a README or a CI workflow, or it has only
@@ -351,8 +365,9 @@ ended.
 The last job reviews the commits of the run. It starts once all editing is over, and before any other reports that are
 left. It gets the title of each commit, what the tests have said about it, and the whole diff, up to 200,000
 characters. Of files that may hold secrets, it only gets the names. It says for each commit whether to keep it, to look
-at it or to drop it, and why. That is the best place to start reading. So the report of the run begins with it, and the
-last lines of the run lead to it, unless it was cut off.
+at it or to drop it, and why. Of work that is not finished, it also says whether it makes sense without the rest. That
+is the best place to start reading. So the report of the run begins with it, and the last lines of the run lead to it,
+unless it was cut off.
 
 It only reads. Nothing is taken back because of what it says: it is a model too, and can be wrong in both directions.
 
@@ -368,17 +383,17 @@ This is a plan for three small ones (shortened):
 
 ```text
 $ laststand plan ~/code/shop ~/code/site ~/code/tools ~/code/notes -b 300k --deadline 2h
-plan: 26 jobs in 3 repositories, for 282.6k tokens of the 285.0k tokens that it may spend (99%), one repository after the other, in about 3 min
+plan: 26 jobs in 3 repositories, for 284.5k tokens of the 285.0k tokens that it may spend (100%), one repository after the other, in about 6 min
 budget: 300.0k tokens, 5% of it in reserve, mode burn, done in 2 h at most
     ...
 repository 1 of 3: ~/code/tools
-plan: 8 of 9 jobs, for 83.4k tokens of the 95.0k tokens that it may spend (88%), in about 1 min with up to 4 at a time
+plan: 8 of 9 jobs, for 92.1k tokens of the 95.0k tokens that it may spend (97%), in about 2 min with up to 4 at a time
     ...
 repository 2 of 3: ~/code/site
-plan: 9 of 10 jobs, for 99.4k tokens of the 100.8k tokens that it may spend (99%), in about 1 min with up to 4 at a time
+plan: 9 of 10 jobs, for 94.8k tokens of the 96.5k tokens that it may spend (98%), in about 2 min with up to 4 at a time
     ...
 repository 3 of 3: ~/code/shop
-plan: 9 of 15 jobs, for 99.9k tokens of the 102.2k tokens that it may spend (98%), in about 2 min with up to 4 at a time
+plan: 9 of 15 jobs, for 97.6k tokens of the 98.1k tokens that it may spend (99%), in about 2 min with up to 4 at a time
     ...
 note: a run makes at most 15 commits, 5 of them here, because somebody has to review them. --max-commits changes that
 note: without ~/code/notes: it is not a git repository with at least one commit
@@ -386,7 +401,7 @@ note: without ~/code/notes: it is not a git repository with at least one commit
 
 **What they share.** The budget, the time and the commits are for all of them together. They get their turns one after
 the other, the smallest first, and each may have what is left, divided by how many are still to come. Here, `tools`
-may spend a third of the 285k tokens, and needs 83.4k. Half of the rest is for `site`, and `shop` gets what is left
+may spend a third of the 285k tokens, and needs 92.1k. Half of the rest is for `site`, and `shop` gets what is left
 then. So what one does not need goes on, and most of it to the biggest, which has the most to do. In the run, the real
 costs count instead of the estimates. What a repository gets on top only buys jobs that the plan has shown for it. If
 there are more repositories than commits, the bigger ones get them.
@@ -428,12 +443,18 @@ relative one would lead to a file of the repository, and that could send the cod
 
 ## Learning
 
-Each real job adds a line to `~/.laststand/history.jsonl` (`LASTSTAND_HOME` moves it): its kind, its model, the
-estimate, the real tokens, dollars and seconds. No names, paths or prompts are kept. The next plan uses it for:
+Each real job adds a line to `~/.laststand/history.jsonl` (`LASTSTAND_HOME` moves it): its kind, its model, the size of
+what it was about (or what a model has guessed that it needs), the real tokens, dollars and seconds, and whether it has
+ended well and was over its estimate. If a settings file has numbers of its own for this kind, they are kept as well. No
+names, paths or prompts are. The next plan uses it for:
 
-- **Size.** The median of real tokens over estimated tokens, for jobs of the same kind and model. If there is none yet,
-  it is that of the same kind, or of all jobs. It stays between a quarter and four times the starting point. A failed
-  job counts only if it had already used more than its estimate.
+- **Size.** How many times what was [expected of it](#jobs) a job has really needed: the median of those of the same
+  kind and model. It starts as if two had needed what such jobs with other models say, and that in turn with what all
+  other kinds say. So a single job that is out of the ordinary changes nothing, and what holds on your machine is known
+  after three. It stays between a quarter and four times the starting point. A failed job counts only if it had already
+  used more than its estimate. And one that the scan has found counts only as long as its kind has the same numbers here
+  as it had there and then: a settings file can change them. Lines that 0.5 or an older version has written do not
+  count, because they do not have that size.
 - **Price.** The median dollars per token for each model. Before the first job it comes from list prices of
   2026-12-27.
 - **Time.** The median tokens per second for each model, or for all if there is no job with that one yet. Before the

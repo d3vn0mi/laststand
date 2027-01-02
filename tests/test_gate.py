@@ -1,6 +1,7 @@
 """The gate: what the jobs have made lands only if the user's tests pass with all of it together."""
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -8,15 +9,16 @@ import sys
 import threading
 import time
 import venv
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 import laststand
-from conftest import QUIET, gone, only_checkout, patch_of, picture, records, report, sh, until, write
+from conftest import NORMAL, QUIET, gone, only_checkout, patch_of, picture, records, report, sh, until, write
 from laststand import WINDOWS, Result, build_tasks, execute, parse_budget, price, scan
-from test_parallel import Team, edits, reports, statuses
+from test_parallel import Team, edits, new_tests, reports, statuses
 from test_settings import excluding
 
 PYTHON = f'"{sys.executable}"'
@@ -471,6 +473,8 @@ def test_without_tests_all_work_lands_and_is_called_unverified(repo, calib, monk
     ({"lib/a.py": "x = 1\n"}, "they do not look at lib/a.py"),
     ({"lib/a.py": "x = 1\n", "tests/check.py": CHECK + "# more\n"}, "they do not look at lib/a.py"),
     ({f"lib/{n}.py": "x = 1\n" for n in "abcde"}, "they do not look at lib/a.py, lib/b.py, lib/c.py and 2 more"),
+    ({"tests/test_a.py": "x = 1\n", "README.md": "new\n"}, "they do not look at tests/test_a.py"),
+    ({"tests/test_a.py": "x = 1\n", "lib/a.py": ""}, "laststand cannot tell whether they look at lib/a.py"),
     ({"README.md": "new\n"}, "laststand cannot tell whether they look at README.md"),
     ({"docs/setup.md": "new\n"}, "laststand cannot tell whether they look at docs/setup.md"),
 ])
@@ -1164,13 +1168,73 @@ def settled(said, number):
     return until(lambda: any(line.startswith(f"  [{number}] ") and "tokens, $" in line for line in said))
 
 
+def test_unfinished_work_lands_if_it_is_verified_and_says_what_it_is(tested, calib, monkeypatch):
+    """It is paid for. But nobody knows what was still to come."""
+    Team(monkeypatch, work=stopped())
+    before, (said, say) = picture(tested), heard()
+    r = run(tested, calib, edits("a"), say=say)
+    [job] = r["jobs"]
+    assert job["status"] == "ok (committed, tests pass, but it is unfinished: stopped at its cost cap)"
+    assert (job["verdict"], job["rejected"], r["exit"]) == ("unfinished", False, 0) and r["value"] == job["value"] > 0
+    made = sh(tested, "log", "--format=%H %s", f"main..{r['branch']}")
+    assert made == f"{job['commit']} laststand: edit 1 (unfinished)"
+    assert sh(tested, "show", f"{r['branch']}:src/1.py") == "x = 1"
+    assert picture(tested) == before and only_checkout(tested)
+    assert not list(laststand.state_dir(tested).glob("out/*"))  # no patch: nothing is left over
+    assert any(line.startswith("  [1] failed: stopped at its cost cap. Now the tests, with its work") for line in said)
+    assert "\n**0 verified, 1 unfinished, 0 unverified, 0 parked.** Unfinished: its session was " in report(tested)
+
+
+@pytest.mark.parametrize("how, options, why, code", [
+    ("endless", {"budget": "30k"}, "stopped at its cap of ", 0),
+    ("capped", {}, "stopped at its cost cap", 0),
+    ("stuck", {"task_timeout": 1}, "timeout after 1 s", 0),
+    ("dies", {}, "claude exited 1 without a result: Segmentation fault", 0),
+    ("outage", {}, "API Error: 529 Overloaded", 1),
+    ("overage", {}, laststand.OVERAGE, 1),
+    ("rejected", {}, laststand.LIMIT, 1),
+])
+def test_it_does_not_matter_what_has_stopped_a_session(fake_claude, tested, calib, monkeypatch, how, options, why,
+                                                       code):
+    """With a program in the place of the CLI that is really stopped. After the last three no other job can start, and
+    the exit code says so, whatever has landed."""
+    monkeypatch.setattr(laststand, "GRACE", 0.5)
+    monkeypatch.setenv("FAKE_CLAUDE_FILE", "src/half.py")
+    fake_claude(how)
+    r = run(tested, calib, edits("src/half.py"), login=NORMAL, **options)
+    [job] = r["jobs"]
+    assert job["status"].startswith(f"ok (committed, tests pass, but it is unfinished: {why}")
+    assert (job["verdict"], r["exit"]) == ("unfinished", code)
+    assert sh(tested, "show", f"{r['branch']}:src/half.py") == "x = 1" and only_checkout(tested)
+
+
+@pytest.mark.parametrize("error, verdict", [("", "verified"), ("stopped at its cost cap", "unfinished")])
+def test_what_has_landed_lands_only_once_if_the_run_crashes_right_after_that(tested, calib, monkeypatch, error,
+                                                                             verdict):
+    """Its last word is said a second time then."""
+    settle, times = laststand.Run.settle, []
+
+    def crashes(self, *args):
+        times.append(args)
+        if len(times) == 1:
+            raise OSError("No space left on device")
+        settle(self, *args)
+    monkeypatch.setattr(laststand.Run, "settle", crashes)
+    Team(monkeypatch, work=lambda *args: replace(stopped()(*args), ok=not error, error=error))
+    r = run(tested, calib, edits("a"))
+    assert r["stop"].startswith("crashed: OSError") and len(times) == 2 and times[0] == times[1]
+    assert verdicts(r) == {"edit 1": verdict} and statuses(r)["edit 1"].startswith("ok (committed, tests pass")
+    assert len(sh(tested, "log", "--format=%s", f"main..{r['branch']}").splitlines()) == 1
+    assert list(r["jobs"][0]["files"]) == ["src/1.py"]
+
+
 @pytest.mark.parametrize("name, text, told", [
-    ("src/a.py", "x = 1\n", "The tests pass with what it has done ("),
     ("lib/a.py", "x = 1\n", "The tests pass with what it has done, but they do not look at lib/a.py ("),
+    ("a.md", "x\n", "The tests pass with what it has done, but laststand cannot tell whether they look at a.md ("),
     ("src/a.py", "def (\n", "The tests fail with it: SyntaxError"),
 ])
-def test_the_tests_look_at_unfinished_work_too_but_it_never_lands(tested, calib, monkeypatch, name, text, told):
-    """It is paid for, so somebody may want to use it. But nobody knows what was still to come."""
+def test_unfinished_work_that_nobody_can_vouch_for_stays_a_patch(tested, calib, monkeypatch, name, text, told):
+    """Somebody may want to use it."""
     Team(monkeypatch, work=stopped(name, text=text))
     before, (said, say) = picture(tested), heard()
     r = run(tested, calib, edits("a"), say=say)
@@ -1181,13 +1245,74 @@ def test_the_tests_look_at_unfinished_work_too_but_it_never_lands(tested, calib,
     assert any(line.startswith("  [1] failed: stopped at its cost cap. Now the tests, with its work") for line in said)
 
 
-def test_other_work_does_not_build_on_what_is_unfinished(tested, calib, monkeypatch):
-    half, whole = stopped(), lambda folder, prompt, live: write(folder, "src/whole.py", "x = 1\n")
+@pytest.mark.parametrize("files, told", [
+    ("src/a.py", ""),
+    ("src/a.py tests/test_a.py tests/test_b.py", ""),
+    ("src/a.py src/new/__init__.py", ""),  # that one is empty
+    ("src/new/__init__.py", "laststand cannot tell whether they look at src/new/__init__.py"),
+    ("lib/a.py", "they do not look at lib/a.py"),
+    ("lib/a.py src/new/__init__.py", "they do not look at lib/a.py"),
+    ("src/a.py lib/b.py", "laststand cannot tell whether they look at lib/b.py, src/a.py"),
+    ("src/a.py src/b.py", "laststand cannot tell whether they look at src/a.py, src/b.py"),
+    ("src/a.py notes.md", "laststand cannot tell whether they look at notes.md, src/a.py"),
+    ("notes.md", "laststand cannot tell whether they look at notes.md"),
+    ("src/a.py src/old.py", "laststand cannot tell whether they look at src/a.py, src/old.py"),  # old.py is gone then
+    ("src/old.py", "laststand cannot tell whether they look at src/old.py"),
+    ("tests/test_a.py tests/__init__.py", "they do not look at tests/test_a.py"),
+    ("tests/test_a.py tests/test_b.py", "laststand cannot tell whether they look at tests/test_a.py, tests/test_b.py"),
+    ("src/a.py tests/data.json", "laststand cannot tell whether they look at src/a.py, tests/data.json"),
+    ("src/a.py spec/api.yaml", "laststand cannot tell whether they look at spec/api.yaml, src/a.py"),
+])
+@pytest.mark.parametrize("done", [False, True])
+def test_unfinished_work_has_to_be_in_one_file_that_the_tests_look_at(tested, calib, monkeypatch, trials, files, told,
+                                                                      done):
+    """Any other file could be half done, and nobody would notice. Tests for it may come along. If somebody has said
+    that the work is done, it is enough that they look at a part of it. Neither takes more than two runs of the tests,
+    because that is what a deadline leaves time for."""
+    write(tested, "src/old.py", "x = 0\n")
+    sh(tested, "add", "-A")
+    sh(tested, "commit", "-q", "-m", "an old one")
+
+    def job(folder, prompt, live):
+        for name in files.split():
+            if (folder / name).exists():
+                (folder / name).unlink()
+            else:
+                write(folder, name, "x = 1\n" * ("__init__" not in name))
+        return Result(done, 5000, 0.02, "", error="stopped at its cost cap" * (not done))
+    Team(monkeypatch, work=job)
+    r = run(tested, calib, edits("src/a.py"))
+    [job] = r["jobs"]
+    enough = "verified" if re.search(r"src/(a|b)\.py", files) else "unverified"
+    assert job["verdict"] == (enough if done else "failed" if told else "unfinished") and len(trials) <= 2 + 2
+    if told and not done:
+        assert job["status"].startswith("failed: stopped at its cost cap. The tests pass with what it has done, but "
+                                        f"{told} (")
+        assert all(name in patch_of(r, job) for name in files.split())
+
+
+@pytest.mark.parametrize("text, lands", [("x = 1\n", True), ("def (\n", False)])
+def test_other_work_builds_on_what_is_unfinished_only_if_it_has_landed(tested, calib, monkeypatch, text, lands):
+    half, whole = stopped(text=text), lambda folder, prompt, live: write(folder, "src/whole.py", "x = 1\n")
     Team(monkeypatch, work=lambda folder, prompt, live: (half if prompt == "edit 1" else whole)(folder, prompt, live))
     r = run(tested, calib, edits("a", "b"))
     files = sh(tested, "ls-tree", "-r", "--name-only", r["branch"]).splitlines()
-    assert verdicts(r) == {"edit 1": "failed", "edit 2": "verified"}
-    assert "src/whole.py" in files and "src/1.py" not in files
+    assert verdicts(r) == {"edit 1": "unfinished" if lands else "failed", "edit 2": "verified"}
+    assert "src/whole.py" in files and ("src/1.py" in files) == lands
+
+
+@pytest.mark.parametrize("text, known", [("x = 1\n", True), ("def (\n", False)])
+def test_the_first_tests_in_a_language_do_not_have_to_be_finished(tested, calib, monkeypatch, text, known):
+    """What the next jobs need is an example that works."""
+    command = suite(tested, CHECK + "assert all('x' in f.read_text() for f in pathlib.Path('.').rglob('*.test.ts'))\n")
+    half = stopped("a.test.ts", text="x\n" if known else "no\n")
+
+    def job(folder, prompt, live):
+        return half(folder, prompt, live) if prompt == "a.ts" else write(folder, f"{prompt[0]}.test.ts", "x\n")
+    team = Team(monkeypatch, 2 if known else 1, work=job, start=2)
+    r = run(tested, calib, new_tests("a.ts", "b.ts", "c.ts"), 2, test=command)
+    assert list(verdicts(r).values()) == ["unfinished" if known else "failed", "verified", "verified"]
+    assert team.together[0] == {"a.ts"} and team.peak == (2 if known else 1)
 
 
 @pytest.mark.parametrize("bad", [False, True])
@@ -1195,7 +1320,8 @@ def test_unfinished_work_says_nothing_about_the_tests_themselves(tested, calib, 
     """However many of them there are in a row: the others go on."""
     Team(monkeypatch, work=stopped(text="def (\n" if bad else "x = 1\n"))
     r = run(tested, calib, edits(*"abcd"))
-    assert list(verdicts(r).values()) == ["failed"] * 4 and r["stop"] == "all jobs done" and not r["notes"]
+    assert list(verdicts(r).values()) == ["failed" if bad else "unfinished"] * 4
+    assert r["stop"] == "all jobs done" and not r["notes"]
 
 
 def test_tests_that_begin_to_fail_by_themselves_are_noticed_with_unfinished_work_too(tested, calib, monkeypatch,
@@ -1514,6 +1640,11 @@ def test_a_job_knows_what_will_be_run_on_its_work(repo):
     assert not any("put to the test" in t.prompt for t in build_tasks(s))
     s.test = "npm test"
     assert all(("put to the test with `npm test`" in t.prompt) == t.write for t in build_tasks(s))
+
+
+def test_a_job_that_edits_knows_that_it_can_be_stopped(repo):
+    """What it has changed by then can land. So no change should be half done."""
+    assert all(("You can be stopped at any time" in t.prompt) == t.write for t in build_tasks(scan(repo), ["a"], ["b"]))
 
 
 def test_the_question_names_the_command_and_nothing_starts_it_before(tested, monkeypatch, capsys, tmp_path):

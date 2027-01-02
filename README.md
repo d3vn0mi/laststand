@@ -70,52 +70,60 @@ The plan names the command that will run your tests, such as `npm test` or `pyth
 one, or if laststand has found none, add `--test "make check"`.
 
 This is a real run with a budget of five cents and three minutes, on a small demo project with a few bugs
-planted in it (shortened):
+planted in it (shortened, and without the name of the plan):
 
 ```text
 $ laststand run -b '$0.05' --models haiku --deadline 3m
-plan: 12 of 12 jobs, for $0.032 of the $0.048 that it may spend (68%), in about 2 min with up to 4 at a time
+plan: 10 of 12 jobs, for $0.047 of the $0.048 that it may spend (98%), in about 2 min with up to 4 at a time
 budget: $0.050, 5% of it in reserve, mode burn, done in 3 min at most
 paid by: your Claude plan
     ...
-1. Bug hunt in bookshop/orders.py (haiku, 7.7k tokens, $0.002)
-2. Add CI workflow (haiku, 6.2k tokens, $0.002)
-3. Write tests for bookshop/stock.py (haiku, 11.4k tokens, $0.003)
+1. Add CI workflow (haiku, 6.2k tokens, $0.002)
+2. Resolve 1 TODO/FIXME in bookshop/orders.py (haiku, 7.6k tokens, $0.002)
     ...
-12. Review the commits of this run (haiku, 29.6k tokens, $0.007)
+4. Write tests for bookshop/stock.py (haiku, 24.4k tokens, $0.006)
+5. Bug hunt in bookshop/orders.py (haiku, 19.7k tokens, $0.005)
+    ...
+10. Review the commits of this run (haiku, 36.6k tokens, $0.009)
+
+These only run if the jobs above cost less than planned, or change nothing:
+standby: Resolve 1 TODO/FIXME in bookshop/stock.py (haiku, 7.4k tokens, $0.002)
+standby: Review last 10 commits (haiku, 17.7k tokens, $0.004)
 
 After each job the rest is planned again with the real spend: jobs can move, be skipped or change model.
 A job that is not listed here never runs.
 tests: python -m pytest (first on your last commit, then on the work of each job. Only what passes lands), going by
   | tests/test_orders.py
-note: only 68% of the budget has work to go to. Add jobs with --task / --write-task, or let --smart propose some
 
 Spend up to $0.048 now, paid by your Claude plan, and run `python -m pytest` on what the jobs write? [y/N] y
 
 first the tests, on a copy of your last commit: python -m pytest
 they pass, in 0 s, and fail once the code is broken. So they can judge the jobs
-[1] starts: Bug hunt in bookshop/orders.py (haiku, about 7.7k tokens, $0.050 left)
-[2] starts: Add CI workflow (haiku, about 6.2k tokens, $0.050 left)
+[1] starts: Add CI workflow (haiku, about 6.2k tokens, $0.050 left)
+[2] starts: Resolve 1 TODO/FIXME in bookshop/orders.py (haiku, about 7.6k tokens, $0.050 left)
     ...
-  [1] now the tests, with its work and all that has landed before
-  [1] ok (committed, tests pass): 16.9k tokens, $0.004, 15 s
+  [2] now the tests, with its work and all that has landed before
     ...
-[11] starts: Review the commits of this run (haiku, about 33.4k tokens, $0.016 left)
-  [11] ok: 25.3k tokens, $0.007, 35 s
+  [2] ok (committed, tests pass): 13.2k tokens, $0.003, 10 s
     ...
-done: 4 verified, 2 unverified, 0 parked, 4 reports, 2 without a change
-spent: $0.042 of $0.050 (85%)
+[12] starts: Review the commits of this run (haiku, about 23.4k tokens, $0.013 left)
+  [12] ok: 29.1k tokens, $0.008, 38 s
+
+done: 5 verified, 2 unverified, 0 parked, 4 reports, 1 without a change
+spent: $0.045 of $0.050 (90%)
 ended: all jobs done
-changes: on branch laststand/20261229-022405, to see with: git diff HEAD...laststand/20261229-022405
+changes: on branch laststand/20270102-122133, to see with: git diff HEAD...laststand/20270102-122133
     ...
 ```
 
-It took 131 seconds, and brought six commits: four bugs fixed, 43 new tests, a README and a CI workflow. No test looks
-at those last two, so they count as unverified. The review at the end says which commits to look at first. The new
-README, for example, contradicts what another job has changed meanwhile.
+It took 163 seconds. The jobs cost less than planned, so those on standby ran as well. There are seven new commits:
+four bugs fixed, 50 new tests, a README and a CI workflow. No test looks at those last two, so they count as unverified.
+The review at the end says which commits to look at first. It has noticed, for example, that one job was there to write
+tests, but has also changed the code.
 
 **You still have to look yourself.** A comment in the demo promises a discount from 5 copies on, but the code only gives
-it from 6. No job has noticed. One of the new tests even takes it for granted, and as it passes, it counts as verified.
+it from 6. The new tests take the code's word for it, and as they pass, they count as verified. This time the review has
+noticed, but it cannot know which of the two is right. In an earlier run, nobody had.
 
 Before there was a check with the tests, not every run ended that well. In one, a job fixed a bug that the new tests of
 a second job had taken for granted. Both were reported as ok, and 1 of 81 tests failed on the branch. Now the later of
@@ -271,9 +279,10 @@ Your own work is out of reach of the jobs:
   your own checks before you merge.
 - **Failed work is set aside, not lost.** What a failed or interrupted job changed is saved as a patch next
   to the report, and files that git does not take are copied there. The same goes for work that fails your tests,
-  or that has changed lines which another job has changed meanwhile. If a job was stopped at its cap, its status
-  also says whether your tests pass with what it has done. Ctrl-C ends a run just as cleanly, and so does closing
-  the terminal on Linux and macOS.
+  or that has changed lines which another job has changed meanwhile. Ctrl-C ends a run just as cleanly, and so
+  does closing the terminal on Linux and macOS.
+- **Work that is not finished is not lost either.** If a job is stopped at its cap or by your usage limit, what it
+  has done by then lands all the same if it is in one file and your tests vouch for it. It is marked as unfinished.
 - **Without git, nothing is edited.** Outside a repository, or before its first commit, only jobs that write
   reports run.
 
