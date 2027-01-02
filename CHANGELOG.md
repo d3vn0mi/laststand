@@ -8,6 +8,10 @@ settled.
 
 ## [Unreleased]
 
+## [0.6.1] - 2027-01-02
+
+laststand now notices when a job ends by itself before all is done.
+
 ### Added
 
 - `finished` for each job in the record of a run and in `run --json`. It is `false` if a part of the work is missing.
