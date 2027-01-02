@@ -271,9 +271,10 @@ Your own work is out of reach of the jobs:
   your own checks before you merge.
 - **Failed work is set aside, not lost.** What a failed or interrupted job changed is saved as a patch next
   to the report, and files that git does not take are copied there. The same goes for work that fails your tests,
-  or that has changed lines which another job has changed meanwhile. If a job was stopped at its cap, its status
-  also says whether your tests pass with what it has done. Ctrl-C ends a run just as cleanly, and so does closing
-  the terminal on Linux and macOS.
+  or that has changed lines which another job has changed meanwhile. Ctrl-C ends a run just as cleanly, and so
+  does closing the terminal on Linux and macOS.
+- **Work that is not finished is not lost either.** If a job is stopped at its cap or by your usage limit, what it
+  has done by then lands all the same if your tests vouch for it. It is marked as unfinished.
 - **Without git, nothing is edited.** Outside a repository, or before its first commit, only jobs that write
   reports run.
 

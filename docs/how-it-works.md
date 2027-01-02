@@ -83,7 +83,8 @@ A run does not buy what an earlier one has already done. A job is not offered ag
   line of a manifest has changed. What the run itself has changed does not count.
 
 The second rule also goes for work that you have thrown away, since it would probably come out the same. Jobs that have
-failed or were parked are offered again, and so is everything that you ask for with `--task` or `--write-task`. What
+failed or were parked are offered again, and so is everything that you ask for with `--task` or `--write-task`. A job
+that is [not finished](#tested) is offered again once you have taken over what it has done, or have thrown it away. What
 `--smart` proposes is not compared with earlier runs either. The review of recent commits only covers those that have
 arrived since the last one, up to ten, and not those of the run itself, which has reviewed them. It leaves out folders
 that [another login](settings.md#several-logins) is there for. If their diff has more than 200,000 characters, it only
@@ -120,8 +121,8 @@ worth = worth of its kind x signal x goal x 0.85^n x quality^difficulty x result
 
 A job was **good** if its work is *verified*, and **bad** if your tests fail with it, or if it has changed a file that
 is off limits. Once you have decided, only that counts: it was good if you have taken the work over, and bad if you have
-deleted the branch without that. Everything else says nothing about other jobs: work that nobody has judged yet, or that
-was parked for another reason, jobs that have found nothing to change, and reports.
+deleted the branch without that. Everything else says nothing about other jobs: work that nobody has judged yet, that is
+not finished, or that was parked for another reason, jobs that have found nothing to change, and reports.
 
 You have taken work over if a branch of yours, or one of a remote, has its commit, or one that leaves a file of it
 exactly as the job or the whole run has left it. After a merge that is always so, and mostly after a rebase, a squash or
@@ -284,9 +285,14 @@ the tests always see everything together. Two jobs can each pass them alone, and
 Other jobs go on meanwhile, but none on the same file. With a deadline, an editing job only starts if there is time left
 for its tests as well.
 
-Work that is not finished is tested too, for example that of a job that was stopped at its cap. It never lands, because
-nobody knows what was still to come. But the status of the job says whether your tests pass with it. That helps you to
-decide whether its patch is of any use.
+**Work that is not finished is tested as well.** A job can be stopped at its cap or by your usage limit, and what it
+has done by then is paid for. If it would count as *verified* (see below), it lands as *unfinished*. The status says
+what has stopped the job, and the title of the commit ends with `(unfinished)`. See whether it makes sense without the
+rest, because your tests only notice what they check. Each editing job is told that it can be stopped at any time: it
+should begin with what matters most, and finish each change before the next one.
+
+Without that proof, work that is not finished does not land. It is kept as a patch, and the status says what the tests
+have found. After the deadline or Ctrl-C they do not run any more, so then it is always a patch.
 
 After two failures in a row laststand also runs the tests without any new work. If they fail then too, it is not the
 jobs' fault. Maybe a server is down that they need. No other editing job starts then, because its work could not land.
@@ -353,8 +359,9 @@ ended.
 The last job reviews the commits of the run. It starts once all editing is over, and before any other reports that are
 left. It gets the title of each commit, what the tests have said about it, and the whole diff, up to 200,000
 characters. Of files that may hold secrets, it only gets the names. It says for each commit whether to keep it, to look
-at it or to drop it, and why. That is the best place to start reading. So the report of the run begins with it, and the
-last lines of the run lead to it, unless it was cut off.
+at it or to drop it, and why. Of work that is not finished, it also says whether it makes sense without the rest. That
+is the best place to start reading. So the report of the run begins with it, and the last lines of the run lead to it,
+unless it was cut off.
 
 It only reads. Nothing is taken back because of what it says: it is a model too, and can be wrong in both directions.
 

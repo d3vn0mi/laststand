@@ -8,12 +8,15 @@ FAKE_CLAUDE says how it behaves:
   rejected no answer, because the usage limit is reached, and it ignores the interrupt
   stuck    three quick responses of 1,002 tokens, then nothing more until it is interrupted
   deaf     the same, but it ignores the interrupt
+  capped   the same three, then it stops by itself, as the real one does at its cap in dollars
+  outage   the same three, then the API does not answer any more
+  dies     the same three, then it crashes
   silent   no output at all, and it ignores the interrupt
   hang     a complete answer, but the process does not end
   refuse   an error on stderr, before it reads the prompt
 
-A session that may edit leaves half.py behind. FAKE_CLAUDE_LOG names a file that gets a line with its arguments
-and prompt, and another one when it has nothing more to say.
+A session that may edit leaves half.py behind, or the file that FAKE_CLAUDE_FILE names. FAKE_CLAUDE_LOG names a file
+that gets a line with its arguments and prompt, and another one when it has nothing more to say.
 """
 import json
 import os
@@ -26,6 +29,8 @@ how = os.environ["FAKE_CLAUDE"]
 done = 0
 # Seconds a response takes: long enough that a session can be stopped before the next one is complete.
 size, pace = (5000, 0.25) if how in ("endless", "overage") else (1000, 0.02)
+ENDS = {"capped": {"subtype": "error_max_budget_usd"},
+        "outage": {"subtype": "success", "terminal_reason": "api_error", "result": "API Error: 529 Overloaded"}}
 
 
 def emit(*events):
@@ -33,12 +38,12 @@ def emit(*events):
     print("\n".join(json.dumps(e) for e in events), flush=True)
 
 
-def finish(ok):
+def finish(ok, **why):
     """The final event. It bills far below list price: a cap in dollars would let it run on and on."""
     usage = {"inputTokens": 2 * done, "outputTokens": size * done}
     emit({"type": "result", "subtype": "success" if ok else "error_during_execution", "is_error": not ok,
           "terminal_reason": "completed" if ok else "aborted_streaming", "total_cost_usd": 0.0001 * done,
-          "usage": {}, "modelUsage": {"claude-haiku-5-5": usage}, "result": "done" if ok else None})
+          "usage": {}, "modelUsage": {"claude-haiku-5-5": usage}, "result": "done" if ok else None, **why})
 
 
 def limits(**info):
@@ -74,7 +79,7 @@ signal.signal(signal.SIGINT, interrupted)
 sys.stdin.reconfigure(encoding="utf-8")  # as the real one does, whatever the system's own encoding
 prompt = sys.stdin.read()
 if "acceptEdits" in sys.argv:
-    Path("half.py").write_text("x = 1\n", encoding="utf-8")
+    Path(os.environ.get("FAKE_CLAUDE_FILE", "half.py")).write_text("x = 1\n", encoding="utf-8")
 note(args=sys.argv[1:], prompt=prompt)
 if how == "replay":
     for line in (Path(__file__).parent / "fixtures" / "session.jsonl").read_text(encoding="utf-8").splitlines():
@@ -89,6 +94,10 @@ if how in ("hang", "silent", "rejected"):
 while done < (3 if how == "over" else 200):
     if how in ("stuck", "deaf") and done == 3:
         wait()
+    if how in ENDS and done == 3:
+        sys.exit(finish(ok=False, **ENDS[how]))
+    if how == "dies" and done == 3:
+        sys.exit("Segmentation fault")
     usage = {"input_tokens": 2, "output_tokens": 1}
     emit({"type": "stream_event",
           "event": {"type": "message_start", "message": {"id": f"msg_{done + 1}", "usage": usage}}})

@@ -613,6 +613,60 @@ def test_only_work_that_does_not_pass_the_tests_counts_against_a_kind(shop, cali
     assert [good for *_, good in Past(scan(shop)).fared] == fared
 
 
+def half(folder, prompt, live):
+    """It is stopped once it has changed a first line."""
+    works(folder, prompt, live)
+    return Result(False, 5000, 0.02, error="stopped at its cost cap")
+
+
+def decide(root, r, then):
+    """The user takes over what a run has done, or throws it away. Or waits with that."""
+    if then == "merge":
+        sh(root, "merge", "-q", r["branch"])
+    elif then == "squash":
+        sh(root, "merge", "-q", "--squash", r["branch"])
+        sh(root, "commit", "-q", "-m", "all of it")
+    if then != "wait":
+        sh(root, "branch", "-D", r["branch"])
+
+
+@pytest.mark.parametrize("then, fared", [
+    ("wait", []), ("merge", [True] * 3), ("squash", [True] * 3), ("throw away", [False] * 3),
+])
+def test_what_is_not_finished_is_offered_again_once_the_user_has_decided(shop, calib, monkeypatch, then, fared):
+    """Only that decision says whether such jobs are worth it here. That the tests pass does not: half of a job is not
+    what was paid for."""
+    r = judged(shop, calib, monkeypatch, Trial(), work=half)
+    ids = {j["id"] for j in r["jobs"] if j["verdict"] == "unfinished"}
+    decide(shop, r, then)
+    jobs, why = offered(shop)
+    assert len(ids) == 3 and ids & set(jobs) == (ids if then != "wait" else set())
+    assert {why.get(tid) for tid in ids} == {f"waits for your review on {r['branch']}" if then == "wait" else None}
+    assert [good for *_, good in Past(scan(shop)).fared] == fared
+
+
+def test_unfinished_tests_wait_too_although_they_are_in_a_file_of_their_own(shop, calib, monkeypatch):
+    """The commit does not say which file they are about."""
+    def job(folder, prompt, live):
+        write(folder, "tests/test_all.py", f"# {len(list(folder.glob('tests/*')))}\n")
+        return half(folder, "", live)
+    tasks = [t for t in offered(shop)[0].values() if t.kind == "tests" and t.file == "src/a.py"]
+    r = judged(shop, calib, monkeypatch, Trial(), tasks, work=job)
+    [job] = r["jobs"]
+    assert (job["verdict"], list(job["files"])) == ("unfinished", ["tests/test_all.py"])
+    assert offered(shop)[1][job["id"]] == f"waits for your review on {r['branch']}"
+    decide(shop, r, "throw away")
+    assert job["id"] in offered(shop)[0]
+
+
+def test_a_job_that_was_done_before_is_offered_again_if_the_last_run_has_not_finished_it(shop, calib, monkeypatch):
+    """As after --again: all three were done, and little has changed since."""
+    done = {j["id"] for j in do(shop, calib, monkeypatch, "todo", work=lambda *_: None)["jobs"]}
+    assert len(done) == 3 and not done & set(offered(shop)[0])
+    decide(shop, judged(shop, calib, monkeypatch, Trial(), work=half), "merge")
+    assert done <= set(offered(shop)[0])
+
+
 @pytest.mark.parametrize("error", [laststand.Misfit("another job has changed a.py"), RuntimeError("git has failed")])
 def test_work_that_nobody_could_judge_counts_neither_way(shop, calib, monkeypatch, error):
     monkeypatch.setattr(laststand.Worktree, "commit", lambda *_: (_ for _ in ()).throw(error))

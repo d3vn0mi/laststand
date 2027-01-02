@@ -116,6 +116,24 @@ def test_the_last_job_reads_all_commits_of_the_run(repo, calib, monkeypatch, wor
     assert only_checkout(repo)
 
 
+def test_the_last_job_is_told_what_is_not_finished(repo, calib, monkeypatch):
+    write(repo, "check.py", "import pathlib\nfor f in pathlib.Path('src').glob('*.py'):\n"
+                            "    compile(f.read_text(), str(f), 'exec')\n")
+    sh(repo, "add", "-A")
+    sh(repo, "commit", "-q", "-m", "check")
+
+    def job(folder, prompt, live):
+        makes_a_file(folder, prompt, live)
+        return Result(False, 5000, 0.02, error="stopped at its cost cap") if prompt == "edit 1" else None
+    _, told = prompts(monkeypatch, job)
+    r = run(repo, calib, [review(), *edits("a", "b")], test=f'"{sys.executable}" check.py')
+    half, whole, _ = r["jobs"]
+    asked, _, listed = told[-1][0].partition("\n\n1. ")
+    assert listed.startswith(f"{half['commit'][:10]} edit 1: ok (committed, tests pass, but it is unfinished: stopped "
+                             f"at its cost cap)\n2. {whole['commit'][:10]} edit 2: ok (committed, tests pass)\n")
+    assert "whether what an unfinished one has changed makes sense without the rest" in asked
+
+
 def test_it_says_nothing_about_who_has_made_them(repo, calib, monkeypatch):
     _, told = prompts(monkeypatch)
     r = run(repo, calib, [review(), *edits("a")])
@@ -339,7 +357,8 @@ def test_half_a_review_is_no_place_to_start(repo, calib, monkeypatch, text):
     assert "What the review says" not in report(repo) and bool(r["jobs"][-1]["output"]) == bool(text)
     if text:
         said = (laststand.state_dir(repo) / r["jobs"][-1]["output"]).read_text("utf-8")
-        assert said == f"{REVIEW}\n\n(This may not be all of it. The job has failed: stopped at its cap.)\n\n{text}\n"
+        cut = "(This may not be all of it. The session has failed: stopped at its cap.)"
+        assert said == f"{REVIEW}\n\n{cut}\n\n{text}\n"
 
 
 def test_a_mock_run_has_it_too(repo, calib):
