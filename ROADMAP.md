@@ -3,7 +3,7 @@
 What comes next, what waits, and what is not planned. Dates are not promised. An item is done when the
 sentence after it is true. What is done already is in the [changelog](CHANGELOG.md).
 
-## After 0.3
+## After 0.4
 
 - **A login for each repository.** Your own `config.toml` can say which login pays for which folders, and no job there
   ever runs with another one. So a run over several repositories can use the plan for work in some, and your own in the
@@ -16,7 +16,7 @@ What gets built after that depends on what people miss, so
 
 - **`--allow-bash` and `--unsafe-writes`.** 0.1.0, which was never published, had both, and 0.1.1 dropped
   them without a deprecation period. They were for editing next to uncommitted work, which works since then,
-  and for running the tests, which laststand itself does now. If a real need remains after 0.3, for example a job
+  and for running the tests, which laststand itself does now. If a real need remains after 0.4, for example a job
   that must run one specific command, it should come back as a list of allowed commands per kind of job, not as a
   switch that hands an unattended agent a shell.
 - **Other agents.** One function starts Claude Code. An adapter for another command line agent can sit next
