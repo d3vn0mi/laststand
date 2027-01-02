@@ -29,6 +29,7 @@ def test_what_a_test_file_is_called(path, expected):
     ("lib/user_agent.rb", "spec/UserAgentSpec.rb"), ("src/priorityqueue.py", "tests/test_priority_queue.py"),
     ("src/IndexWriter.java", "src/test/java/TestIndexWriter.java"), ("src/cart.ts", "types/cart.test-d.ts"),
     ("src/menu.svelte.ts", "tests/menu.test.ts"), ("src/menu.svelte.ts", "src/menu.svelte.test.ts"),
+    ("src/testimonials.js", "tests/testimonials.js"),
 ])
 def test_a_test_can_spell_the_name_in_another_way(tmp_path, source, test):
     for name in (source, test, "src/other.go"):
@@ -86,7 +87,15 @@ def test_each_language_is_tried():
     assert laststand.CODE_EXT <= tried
 
 
+def test_scripts_of_elixir_are_no_source(tmp_path):
+    """They set up the project, or move a database from one version to the next. Only the tests are .exs files, too."""
+    for name in ("lib/cart.ex", "mix.exs", "config/config.exs", "priv/repo/migrations/1_carts.exs", "test/helper.exs"):
+        write(tmp_path, name, "# TODO: line\n" * 60)
+    assert {f.path: f.is_test for f in scan(tmp_path).files} == {"lib/cart.ex": False, "test/helper.exs": True}
+
+
 @pytest.mark.parametrize("ending, tested, other", [
+    (".rs", "#[cfg(test)]\nmod tests;\n", "// #[cfg(test)]\n"),  # they are in a file of their own, called tests.rs
     (".zig", 'test "adds a line" {\n    try expect(true);\n}\n', 'const text = "test {";\n// test {\n'),
     (".zig", "test {\n}\n", "pub fn test_price() void {\n}\n"),
     (".zig", "    test add {\n    }\n", "const latest = struct {\n};\n"),
