@@ -23,7 +23,7 @@ commit per job, and a report.
   on a branch of their own. They have no shell, and nothing is merged or pushed.
 - **Your tests decide what lands.** laststand finds the command that runs them. Work that breaks them is set aside.
 
-**Status:** 0.4. Work that passes your tests can still be wrong, so read it before you merge. The
+**Status:** 0.5. Work that passes your tests can still be wrong, so read it before you merge. The
 [roadmap](https://github.com/d3vn0mi/laststand/blob/main/ROADMAP.md) says what comes next. On GitHub, this page
 describes the `main` branch, which can be ahead of the last release: see the
 [changelog](https://github.com/d3vn0mi/laststand/blob/main/CHANGELOG.md).
