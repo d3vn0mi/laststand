@@ -473,6 +473,7 @@ def test_without_tests_all_work_lands_and_is_called_unverified(repo, calib, monk
     ({"lib/a.py": "x = 1\n"}, "they do not look at lib/a.py"),
     ({"lib/a.py": "x = 1\n", "tests/check.py": CHECK + "# more\n"}, "they do not look at lib/a.py"),
     ({f"lib/{n}.py": "x = 1\n" for n in "abcde"}, "they do not look at lib/a.py, lib/b.py, lib/c.py and 2 more"),
+    ({"tests/test_a.py": "x = 1\n", "README.md": "new\n"}, "they do not look at tests/test_a.py"),
     ({"README.md": "new\n"}, "laststand cannot tell whether they look at README.md"),
     ({"docs/setup.md": "new\n"}, "laststand cannot tell whether they look at docs/setup.md"),
 ])
