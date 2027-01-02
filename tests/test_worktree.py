@@ -1,6 +1,8 @@
 """Jobs run in a working copy of their own. Whatever they do there, the user's checkout stays as it is."""
 import os
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -482,6 +484,29 @@ def test_what_is_left_of_an_earlier_run_is_no_obstacle(repo, calib, monkeypatch,
     monkeypatch.setattr(laststand, "run_claude", writer_stub)
     for _ in range(2):
         assert run(repo, calib)["jobs"][0]["status"] == UNTESTED and only_checkout(repo)
+
+
+def test_git_makes_or_deletes_one_copy_at_a_time(repo, tmp_path, monkeypatch):
+    """A run does that in two threads: for the jobs, and for the tests."""
+    at_work, together, real = [], [], laststand._git
+
+    def git(root, *args, **how):
+        if args[0] != "worktree":
+            return real(root, *args, **how)
+        at_work.append(args)
+        time.sleep(0.02)
+        together.append(len(at_work))
+        try:
+            return real(root, *args, **how)
+        finally:
+            at_work.remove(args)
+    monkeypatch.setattr(laststand, "_git", git)
+
+    def make_and_delete(name):
+        laststand.drop_worktree(repo, laststand.Worktree(repo, tmp_path / name, "HEAD").path)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(make_and_delete, "abcd"))
+    assert max(together) == 1 and len(together) >= 8 and only_checkout(repo)
 
 
 def test_a_run_can_start_in_a_worktree_of_the_users(repo, tmp_path, calib, monkeypatch):

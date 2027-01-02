@@ -23,9 +23,9 @@ commit per job, and a report.
   on a branch of their own. They have no shell, and nothing is merged or pushed.
 - **Your tests decide what lands.** laststand finds the command that runs them. Work that breaks them is set aside.
 
-**Status:** 0.3. It works on one repository at a time, and work that passes your tests can still be wrong, so
-read it before you merge. The [roadmap](https://github.com/d3vn0mi/laststand/blob/main/ROADMAP.md) says what comes
-next. On GitHub, this page describes the `main` branch, which can be ahead of the last release: see the
+**Status:** 0.3. Work that passes your tests can still be wrong, so read it before you merge. The
+[roadmap](https://github.com/d3vn0mi/laststand/blob/main/ROADMAP.md) says what comes next. On GitHub, this page
+describes the `main` branch, which can be ahead of the last release: see the
 [changelog](https://github.com/d3vn0mi/laststand/blob/main/CHANGELOG.md).
 
 [![CI](https://github.com/d3vn0mi/laststand/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/d3vn0mi/laststand/actions/workflows/ci.yml)
@@ -128,6 +128,7 @@ the two is parked: it stays off the branch, and you get its changes as a patch, 
 | Make the last of a budget count | `laststand run -b 300k --mode conserve -g "release on Friday"` |
 | Get a question answered | `laststand run -b 300k --deadline 1h -t "Compare three ways to rate limit our API"` |
 | Get your own change made | `laststand run -b 500k --deadline 1h -w "Port the config loader to TOML"` |
+| Spread it over several projects | `laststand run ~/code/shop ~/code/site -b 3M --deadline 2h` |
 | Try everything without spending | `laststand run -b 2M --executor mock -y` |
 | Tidy up after old runs | `laststand clean` |
 
@@ -138,6 +139,12 @@ wrong.
 You can run it again whenever there is something left to use up. It does not buy the same twice: what it has done is not
 offered again before the code has changed, nor while its work waits for your review. And it learns from you. Kinds of
 jobs whose work you merge are worth more next time, and those whose work you throw away are worth less.
+
+**Several repositories in one go.** Name their folders. The budget, the deadline, the limit of commits and the question
+are for all of them together, and each gets a branch and a report of its own. They get their turns one after the other,
+and what one does not need goes on to the next. `scan`, `plan` and `clean` take several as well.
+[Several repositories](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#several-repositories) has
+the rules.
 
 ## Options
 
@@ -333,6 +340,7 @@ half as much as Opus, Haiku a fortieth.
   of your limit a budget is.
 - It knows how the tests of common tools are run, in the folder that you name or in one above it. In a repository with
   several projects side by side, name the command yourself with `--test`.
+- Several repositories take turns, so that takes longer than side by side. And the same login pays for all of them.
 - What a job is worth is a rough score to rank jobs. Only what has become of earlier jobs is measured, so the first
   plans in a repository are the roughest.
 - Messages are only in English. And nobody who uses a screen reader every day has told us yet how laststand sounds. See
@@ -342,7 +350,7 @@ half as much as Opus, Haiku a fortieth.
 
 - **[sleepytoken](https://github.com/erkamyaman/sleepytoken)** reads your notes and past sessions, picks
   ideas you never got to, and has your agents build them overnight. laststand starts from the other end:
-  one repository, a budget you set, and a priced plan you approve before anything is spent.
+  your code, a budget you set, and a priced plan you approve before anything is spent.
 - **[ccusage](https://github.com/ccusage/ccusage)** shows what you have used. It helps you decide what
   budget to give.
 - **[claude-squad](https://github.com/smtg-ai/claude-squad)** lets you steer several agents side by side,

@@ -15,9 +15,13 @@ repository with tests needs `--test` or `--no-test` as well, and what a `laststa
 | Exit code | Meaning |
 |---|---|
 | `0` | The run has delivered something. For the other commands: there is something to show |
-| `1` | It has delivered nothing, or an outage, a limit or a crash has stopped it. Or it has not begun: there was nothing to do, the budget is too small for any job, or somebody has said no |
-| `2` | No job has started. The last line of stderr that begins with `error: ` says why: a mistake in an option or in a settings file, tests that fail already, a limit that is reached, another run in the same repository |
+| `1` | It has delivered nothing, or an outage, a limit or a crash has stopped it, or its report could not be completed. Or the plan had no job in it, or somebody has said no |
+| `2` | Something has kept all jobs from starting. The last line of stderr that begins with `error: ` says what: a mistake in an option or in a settings file, tests that fail already or that take until the deadline, a limit that is reached, another run in the same repository, a full disk |
 | `130` | Somebody has interrupted it |
+
+With [several repositories](how-it-works.md#several-repositories), it is `0` if each one in the plan has delivered
+something, `1` if one has not, or has not had its turn, and `2` if no job has started in any of them. Those that the
+plan leaves out do not count.
 
 `laststand clean --yes` [tidies up after old runs](how-it-works.md#cleaning-up). Work that is in no other branch stays,
 unless you add `--all`. It ends with `0` if all that can go is gone, or if there was nothing, and with `2` if it could
@@ -125,6 +129,20 @@ After a run, there is also:
 What `title`, `status` and `summary` say can come from a model or from a stranger's repository. Treat it as text, and
 never as a command.
 
+### Several repositories
+
+If you name several, there is one document about all of them, even if only one is left:
+
+| Name | Meaning |
+|---|---|
+| `version` | Of laststand |
+| `repositories` | A list with a document for each, as described above, in the order of their turns. If the turn of one has not come, its `jobs` are empty, and `stop` says why |
+| `left_out` | Those without one: `repo`, and `why` |
+
+`plan` adds `mode`, `unit`, `budget`, `reserve`, `may_spend`, `planned`, `deadline`, `seconds`, `paid_by`, `problem`
+and `notes`. `run` adds `unit`, `budget`, `spent`, `stop` and `exit`. There, they are about all of them together. In
+the document of a single one, `budget` is its part.
+
 ### `status`
 
 | Name | Meaning |
@@ -164,13 +182,16 @@ The last one goes to a [public service](https://docs.ntfy.sh), and everybody who
 |---|---|
 | `LASTSTAND_SUMMARY` | What the run has brought, such as `4 verified, 2 unverified, 0 parked, 4 reports, $0.039 of $0.050 spent`. No word in it comes from the repository or from a model |
 | `LASTSTAND_EXIT` | The exit code |
-| `LASTSTAND_REPORT` | The report |
+| `LASTSTAND_REPORT` | The report. If the disk is full, it can be that there is none |
 | `LASTSTAND_RECORD` | The record, as [described above](#run) |
 | `LASTSTAND_BRANCH` | The branch, or nothing |
 
 - It starts in the folder of the repository, in `sh`, or in `cmd` on Windows, with your rights and all your variables.
 - It starts after each run that has begun, however that went, but not if you have interrupted it. All is done by then:
   the next run can start here.
+- With [several repositories](how-it-works.md#several-repositories), it starts once, after the last one, in the folder
+  in which you have started laststand. `LASTSTAND_REPORT`, `LASTSTAND_RECORD` and `LASTSTAND_BRANCH` then have a line
+  for each repository with a report. In the last one, a line is empty if there is no branch.
 - It has five minutes. If it fails, a line says so, and the exit code of the run stays what it is.
 - With `--json`, what it prints goes to stderr.
 - It gets nothing to read on stdin.

@@ -10,7 +10,7 @@ import time
 import pytest
 
 import laststand
-from conftest import FINE, ONE, QUIET, answer_auth, does, records, report, sh, write
+from conftest import FINE, ONE, QUIET, answer_auth, does, full_disk, records, report, sh, write
 from laststand import Result, Task, execute, parse_budget, scan
 
 # Each of these could make a Markdown preview load something, or change how the rest of a page is read.
@@ -135,6 +135,13 @@ def test_what_a_plan_leaves_out_has_a_line_too(shop, capsys):
     assert line.count("; ") == 6 and re.search(r"; and \d+ more$", line)
     _, out, _ = said(capsys, "plan", shop, "-b", "$0.0001", "--deadline", "2h")
     assert re.match(r"plan: none of the \d+ jobs fits into the \$0\.000 that it may spend\n", out)
+
+
+def test_a_plan_says_if_most_of_the_budget_has_nothing_to_go_to(shop, capsys):
+    note = r"\nnote: only \d% of the budget has work to go to\. Add jobs with --task / --write-task, or let --smart "
+    assert len(re.findall(note, said(capsys, "plan", shop, "-b", "100M", "--max-commits", "99")[1])) == 1
+    assert not re.findall(note, said(capsys, "plan", shop, "-b", "100M", "--mode", "conserve")[1])  # it is meant so
+    assert not re.findall(note, said(capsys, "plan", shop, "-b", "$0.0001", "--deadline", "2h")[1])  # nothing fits
 
 
 def test_the_question_comes_last(shop, capsys, monkeypatch):
@@ -368,6 +375,29 @@ def test_a_run_that_has_not_gone_well_has_a_document(shop, capsys, monkeypatch):
     does(monkeypatch, OSError(28, "No space left on device"))
     code, out, _ = said(capsys, "run", shop, "-b", "1M", "-y", "--json", *ONE)
     assert code == json.loads(out)["exit"] == 1 and "No space left" in json.loads(out)["stop"]
+
+
+@pytest.mark.parametrize("written, end", [(0, "crashed: OSError: [Errno 28] No space left on device"),
+                                          (2, "ended: a run makes at most 1 commit, unless --max-commits says "
+                                              "otherwise")])
+def test_a_run_whose_report_cannot_be_written_still_says_what_it_has_brought(shop, capsys, monkeypatch, written, end):
+    """It has cost something, and there is a branch to look at. `written`: how many files the disk had room for."""
+    does(monkeypatch, FINE)
+    typed = "run", shop, "-b", "1M", "-y", "--no-test", "--only", "todo", "--max-commits", "1"
+    with monkeypatch.context() as during:
+        full_disk(during, laststand.state_dir(shop), written)
+        code, out, err = said(capsys, *typed)
+    [branch] = sh(shop, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()[:-1]
+    assert (code, err) == (1, "") and out.split("\ndone: ")[1].splitlines()[:-1] == [
+        "0 verified, 1 unverified, 0 parked", "spent: 21.0k tokens of 1.0M tokens (2%)", end,
+        "note: the report could not be completed: [Errno 28] No space left on device",
+        f"changes: on branch {branch}, to see with: git diff HEAD...{branch}"]
+    assert [r["stop"] for r in records(shop)] == ["still running"] * bool(written)  # so far, it is right
+    full_disk(monkeypatch, laststand.state_dir(shop), written)
+    code, out, _ = said(capsys, *typed, "--again", "--json")
+    r = json.loads(out)
+    assert code == r["exit"] == 1 and r["spent"] == 21_000 and r["branch"] not in (branch, "") and len(r["jobs"]) == 1
+    assert r["stop"] == end.removeprefix("ended: ") and "could not be completed: [Errno 28]" in r["notes"][-1]
 
 
 # ----------------------------------------------------------------- the report

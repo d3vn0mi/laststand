@@ -42,11 +42,20 @@ def answer_auth(monkeypatch, auth, version="2.1.358 (Claude Code)", usage="", by
     monkeypatch.setattr(laststand, "claude_cli", cli)
 
 
+def pytest_collection_modifyitems(items):
+    """TEST_SHARE=1/2 runs every second test, and TEST_SHARE=2/2 all the others. So two machines take half the time."""
+    part, parts = map(int, (os.environ.get("TEST_SHARE") or "1/1").split("/"))
+    items[:] = items[part - 1::parts]
+
+
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
     laststand.start_over()  # without the settings of the test before
     monkeypatch.setattr(laststand, "HOME", tmp_path / "home")
     monkeypatch.setenv("LASTSTAND_HOME", str(tmp_path / "home"))  # for tests that start it as a program
+    (tmp_path / "me").mkdir()
+    for name in "HOME", "USERPROFILE":  # some machines have the temporary folder in there: then all paths begin with ~
+        monkeypatch.setenv(name, str(tmp_path / "me"))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "no-gitconfig"))  # not the developer's own settings
     for k, v in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@t"),
                  ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@t")):
@@ -136,6 +145,19 @@ def trap(tmp_path):
 
 def clean(root):
     return sh(root, "status", "--porcelain") == ""
+
+
+def full_disk(monkeypatch, folder, after=0):
+    """No record and no report can be written below this folder any more, once so many have been."""
+    ours, seen = laststand.write_whole, []
+
+    def write_whole(path, text):
+        if folder in path.parents:
+            seen.append(path)
+            if len(seen) > after:
+                raise OSError(28, "No space left on device")
+        ours(path, text)
+    monkeypatch.setattr(laststand, "write_whole", write_whole)
 
 
 def records(root):

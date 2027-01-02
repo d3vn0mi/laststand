@@ -8,6 +8,30 @@ settled.
 
 ## [Unreleased]
 
+### Added
+
+- `scan`, `plan`, `run` and `clean` take several repositories, such as
+  `laststand run ~/code/shop ~/code/site -b 3M --deadline 2h`. The budget, the deadline, the limit of commits and the
+  question are for all of them together. They get their turns one after the other, and what one does not need goes on to
+  the next.
+  [Several repositories](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#several-repositories) has
+  the rules.
+
+### Fixed
+
+- If the report of a run cannot be written, because the disk is full for example, the run now says all the same what it
+  has brought, what that has cost, and on which branch it is, and ends with exit code 1. Before, there was only the
+  error, and exit code 2, as if no job had started.
+- A run could end before its time, with `git worktree failed: fatal: failed to read .git/worktrees/…/commondir`. git
+  fails now and then if it has to make two copies of a repository at the same moment, one for a job and one for the
+  tests. Now it makes one after the other.
+- `scan`, `init` and the message about a folder that is none showed the name of a folder as it is. One with control
+  characters in it, such as a cloned repository can bring along, could hide or fake lines in the terminal.
+- If no job of a run could start, because the tests took until the deadline for example, the exit code is now 2, and
+  the last line says why. It was 1, as if jobs had brought nothing.
+- A folder that has been deleted in the meantime, one with a name that is not valid UTF-8, and a link that leads to
+  itself now have a message. Before, laststand ended with a traceback.
+
 ## [0.3.1] - 2026-12-30
 
 The plan said the wrong thing about who pays if a key, a cloud or a gateway is only named in your own settings of Claude

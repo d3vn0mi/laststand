@@ -233,3 +233,23 @@ used to `--all`, and that also takes work that waits. So they stay for a week, a
 A branch that you have gone on with is yours, and not even `--all` takes it. The price of all this is that some things
 stay which you do not need any more: if you have squashed the work and changed the same file, nobody can tell that it is
 in there. One `git branch -D` settles that.
+
+## 18. Several repositories take turns, and share by a simple rule (2026-12-29)
+
+Nobody wants to think of ten budgets for ten projects. Two ways to share one were measured on copies of public
+packages, with budgets from 300k to 3M tokens: a single plan for the jobs of all repositories, and a plan for each,
+where each may have what is left, divided by how many are still to come. What the second one buys is worth about as
+much: 98 to 103% of the first in burn mode, 84 to 106% in conserve mode. That is with the smallest first. With the
+biggest first, it went down to 90%.
+
+So the simple rule it is. It fits in a sentence, and each repository is planned as if it was the only one. In conserve
+mode, the single plan also gave nothing at all to two of six repositories, because it measured what is good value
+there against all others. To spend everything in the biggest one is no way either: that brought 26 to 53%, because the
+tenth job in one project is worth less than the first one in another.
+
+They do not work side by side. That would be faster, but the tests of several projects would get in each other's way
+on one machine, and nobody could follow what is going on.
+
+The tests of all of them run before the first job, although some are only needed much later. In a fresh copy, the
+tests of many a project fail, because there is no database, or because git ignores a file that they need. If that came
+out when the last and biggest one has its turn, its part of the budget would be lost.

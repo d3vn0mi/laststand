@@ -684,7 +684,7 @@ def test_tests_that_cannot_be_run_on_broken_code_have_not_noticed_it(tested, cal
     monkeypatch.setattr(laststand.Bench, "prepare", prepare)
     Team(monkeypatch, work=no_session)
     r = run(tested, calib, edits("a"))
-    assert r["stop"] == "stopped before the first job: the disk is full" and r["exit"] == 1
+    assert r["stop"] == "stopped before the first job: the disk is full" and r["exit"] == 2
 
 
 def test_a_file_that_nobody_can_copy_is_named(tested, calib, monkeypatch):
@@ -698,7 +698,7 @@ def test_a_file_that_nobody_can_copy_is_named(tested, calib, monkeypatch):
     monkeypatch.setattr(laststand.shutil, "copy2", refuses)
     Team(monkeypatch, work=no_session)
     r = run(tested, calib, edits("a"), test=command)
-    assert r["exit"] == 1 and "cannot copy node_modules: [Errno 13] Permission denied" in r["stop"]
+    assert r["exit"] == 2 and "cannot copy node_modules: [Errno 13] Permission denied" in r["stop"]
 
 
 @pytest.mark.parametrize("end", ["interrupt", "deadline"])
