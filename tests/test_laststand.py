@@ -4,6 +4,7 @@ import os
 import random
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -340,19 +341,58 @@ def write_hist(path, rows):
     path.write_text("\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows) + "\n")
 
 
-def test_calibration_ratio_median_and_clamp(tmp_path):
-    p = tmp_path / "h.jsonl"
-    rows = [dict(kind="tests", model="opus", est=100, tokens=t, usd=0.0, ok=True) for t in (100, 200, 300)]
-    rows += [dict(kind="tests", model="opus", est=100, tokens=90, usd=0, ok=False)]  # failed early: ignored
-    rows += [dict(kind="docs", model="opus", est=100, tokens=10_000, usd=0, ok=True)]
-    rows += [dict(kind="ci", model="opus", est=1000, tokens=1, usd=0, ok=True)]
-    write_hist(p, rows)
-    c = Calibration(path=p)
-    assert c.ratio("tests") == 2.0
-    assert c.ratio("docs") == 4.0
-    assert c.ratio("ci") == 0.25
-    assert c.ratio("arch") == 2.0  # no history for this kind: the ratio across all kinds
-    assert Calibration(path=tmp_path / "none.jsonl").ratio("arch") == 1.0
+def needed(*times, kind="tests", model="opus", size=1000, ok=True):
+    """Lines of the history: jobs that have needed so many times of what is thought of such a job today."""
+    thought = laststand.base_tokens(Task("t", kind, "t", "p", target_tokens=size))
+    return [dict(kind=kind, model=model, size=size, tokens=round(x * thought), usd=0.0, ok=ok) for x in times]
+
+
+def learned(tmp_path, *rows):
+    write_hist(tmp_path / "learned.jsonl", rows)
+    return Calibration(path=tmp_path / "learned.jsonl")
+
+
+@pytest.mark.parametrize("times, ratio", [
+    ([], 1.0), ([0.1], 1.0), ([9], 1.0), ([9, 1], 1.0),  # a single job that is out of the ordinary changes nothing
+    ([3, 3], 2.0), ([0.5, 0.5], 0.75), ([3, 3, 3], 3.0), ([1, 2, 3, 4, 5], 2.0),
+    ([9, 9, 9], 4.0), ([0.1, 0.1, 0.1], 0.25),  # never more than four times as much, or as little
+    ([9] * 20 + [1] * 20, 1.0),  # only the last twenty count
+])
+def test_what_jobs_need_is_known_after_three_of_them(tmp_path, times, ratio):
+    assert learned(tmp_path, *needed(*times)).ratio("tests", "opus") == pytest.approx(ratio, abs=0.001)
+
+
+def test_a_kind_or_a_model_that_is_new_starts_with_what_the_others_have_shown(tmp_path):
+    haiku, opus = needed(*[3] * 10, model="haiku"), needed(3, 3, 1, 1, 1)
+    c = learned(tmp_path, *haiku)
+    assert c.ratio("tests", "opus") == c.ratio("docs", "opus") == c.ratio("docs") == pytest.approx(3, abs=0.001)
+    for n in range(1, 4):  # the first jobs with a model do not wipe out what those with another one have shown
+        assert learned(tmp_path, *haiku, *opus[:n]).ratio("tests", "opus") == pytest.approx(3, abs=0.001)
+    c = learned(tmp_path, *haiku, *needed(1, 1, 1, 1))
+    assert c.ratio("tests", "opus") == pytest.approx(1, abs=0.001) and c.ratio("tests", "haiku") > 2.9
+
+
+def test_a_failed_job_counts_if_it_had_passed_its_estimate(tmp_path):
+    assert learned(tmp_path, *needed(0.2, 0.2, 0.2, ok=False)).ratio("tests") == 1.0  # failed early: that says nothing
+    assert learned(tmp_path, *needed(3, 3, 3, ok=False)).ratio("tests") == pytest.approx(3, abs=0.001)
+
+
+def test_lines_of_an_older_version_tell_prices_and_speeds_but_no_sizes(tmp_path):
+    """They say how wrong the estimates of that version were. On top of better ones that would correct twice."""
+    c = learned(tmp_path, *[dict(kind="tests", model="haiku", est=12_000, tokens=36_000, usd=0.072, ok=True,
+                                 seconds=20)] * 9)
+    assert c.ratio("tests", "haiku") == c.ratio("docs", "opus") == 1.0
+    assert c.usd_per_token("haiku") == pytest.approx(2e-6) and c.seconds("haiku", 1800) == pytest.approx(1)
+
+
+def test_other_numbers_in_a_settings_file_hold_at_once(tmp_path, monkeypatch):
+    """Whoever corrects `tokens` of a job after having seen what it needs does not have that corrected once more."""
+    [row] = needed(3, size=2000)
+    c = learned(tmp_path, *[row] * 9)
+    t = Task("t", "tests", "t", "p", target_tokens=2000)
+    assert laststand.estimate_tokens(t, c, "opus") == pytest.approx(row["tokens"], rel=0.001)
+    monkeypatch.setitem(laststand.KINDS, "tests", replace(laststand.KINDS["tests"], tokens=row["tokens"], per_token=0))
+    assert c.ratio("tests", "opus") == 1.0 and laststand.estimate_tokens(t, c, "opus") == row["tokens"]
 
 
 def test_calibration_usd_per_token(tmp_path):
@@ -367,20 +407,32 @@ def test_calibration_usd_per_token(tmp_path):
 
 def test_calibration_tolerates_garbage_lines_and_records(tmp_path):
     p = tmp_path / "deep" / "h.jsonl"
-    write_hist(p, ["{not json", "", dict(kind="tests", model="opus", est=100, tokens=300, usd=0.01, ok=True), "}}"])
+    write_hist(p, ["{not json", "", *needed(3, 3, 3), "}}"])
     c = Calibration(path=p)
-    assert len(c.rows) == 1 and c.ratio("tests") == 3.0
-    c.record(kind="tests", model="opus", est=100, tokens=100, usd=0.01, ok=True)
-    assert Calibration(path=p).ratio("tests") == 2.0
+    assert len(c.rows) == 3 and c.ratio("tests") == pytest.approx(3, abs=0.001)
+    for row in needed(2, 2, 2):
+        c.record(**row)
+    assert Calibration(path=p).ratio("tests") == pytest.approx(2, abs=0.001)
     assert Calibration(path=tmp_path / "missing.jsonl").rows == []
 
 
 def test_calibration_tolerates_non_object_json_lines(tmp_path):
     p = tmp_path / "h.jsonl"
-    write_hist(p, ["42", "null", "[1, 2]", dict(kind="tests", model="opus", est=100, tokens=300, usd=0.01, ok=True)])
+    row = dict(kind="tests", model="opus", guess=100, tokens=300, usd=0.01, ok=True)
+    write_hist(p, ["42", "null", "[1, 2]", row, row, row])
     c = Calibration(path=p)
     assert c.ratio("tests") == 3.0
     assert c.usd_per_token("opus") == pytest.approx(0.01 / 300)
+
+
+@pytest.mark.parametrize("row", [
+    dict(size=float("inf")), dict(size="1000"), dict(size=None), dict(size=-10**9), dict(size=[1]), dict(size=True),
+    dict(kind="gone"), dict(kind=["tests"]), dict(kind=None), dict(tokens="many"), dict(tokens=None), dict(guess=0),
+    dict(guess=-5), dict(guess="40k"), dict(size=None, guess=float("nan")),
+])
+def test_a_line_of_the_history_that_makes_no_sense_does_not_count(tmp_path, row):
+    c = learned(tmp_path, *[needed(1)[0] | row] * 9)
+    assert c.ratio("tests", "opus") == c.ratio("docs") == 1.0
 
 
 # ------------------------------------------------------------ claude json
@@ -616,23 +668,34 @@ def test_no_job_starts_when_the_deadline_is_too_close(repo, calib, monkeypatch):
     assert sh(repo, "branch", "--list", "laststand*") == ""  # the empty work branch is removed
 
 
-def test_execute_records_uncalibrated_estimates(repo, calib, monkeypatch):
-    """History must hold the raw estimate, or the learned ratio converges to sqrt(truth)."""
+def test_the_history_keeps_the_size_of_what_a_job_was_about(repo, calib, monkeypatch):
+    """And nothing of what laststand has thought of it. Neither the version nor what was learned before matters then."""
     monkeypatch.setattr(laststand, "run_claude",
                         lambda *a, **k: Result(True, tokens=200_000, usd=0.5, text="t"))
     s = scan(repo)
     tasks = [t for t in build_tasks(s) if not t.write]
-    bases = {t.kind: laststand.base_tokens(t) for t in tasks}
+    sizes = {t.kind: t.target_tokens for t in tasks}
     execute(s, tasks, parse_budget("5M"), calib, "", ["opus"], **QUIET)
     rows = Calibration(path=calib.path).rows
-    assert len(rows) >= 2 and all(r["est"] == bases[r["kind"]] for r in rows)
+    assert len(rows) >= 2 and all(r["size"] == sizes[r["kind"]] for r in rows)
+    assert {*rows[0]} == {"ts", "kind", "model", "size", "tokens", "usd", "ok", "seconds"}
+
+
+def test_the_history_keeps_what_a_model_has_guessed(repo, calib, monkeypatch):
+    """The size of such a job is not known. What can be learned is how good the guesses are."""
+    monkeypatch.setattr(laststand, "run_claude", lambda *a, **k: Result(True, tokens=80_000, usd=0.5, text="t"))
+    guessed = [Task(f"p{n}", "custom", f"Job {n}", "p", score=50, est_override=40_000, proposed_by="haiku")
+               for n in range(3)]
+    execute(scan(repo), guessed, parse_budget("5M"), calib, "", ["opus"], **QUIET)
+    c = Calibration(path=calib.path)
+    assert [(r["guess"], "size" in r) for r in c.rows] == [(40_000, False)] * 3 and c.ratio("custom", "opus") == 2.0
 
 
 def test_calibration_converges_to_the_true_ratio(calib):
     t = Task("tests-x", "tests", "x", "p", target_tokens=10_000)
     base = laststand.base_tokens(t)
     for _ in range(12):
-        calib.record(kind="tests", model="opus", est=laststand.base_tokens(t), tokens=2 * base, usd=1.0, ok=True)
+        calib.record(kind="tests", model="opus", size=10_000, tokens=2 * base, usd=1.0, ok=True)
     assert calib.ratio("tests") == pytest.approx(2.0)
     assert laststand.estimate_tokens(t, calib) == pytest.approx(2 * base, rel=0.01)
 
@@ -923,7 +986,7 @@ def test_absurd_history_values_are_contained(tmp_path):
     write_hist(p, [dict(kind="x", model="haiku", est=1, tokens=1, usd=50, ok=True)])
     prior = laststand.MODELS["haiku"]["price"] * laststand.TYPICAL / 1e6
     assert Calibration(path=p).usd_per_token("haiku") == pytest.approx(prior * 50)
-    write_hist(p, [dict(kind="tests", model="haiku", est=float("inf"), tokens=5, usd=0.1, ok=True)])
+    write_hist(p, [dict(kind="tests", model="haiku", guess=float("inf"), tokens=5, usd=0.1, ok=True)] * 5)
     assert Calibration(path=p).ratio("tests") == 1.0
 
 
@@ -1351,12 +1414,6 @@ def test_a_limit_reached_in_the_middle_of_a_job_is_an_outage_too():
     r = read_result({"type": "result", "is_error": True, "subtype": "success", "terminal_reason": "something_new",
                      "result": "You've hit your limit", "usage": {"input_tokens": 9000}, "total_cost_usd": 0.1})
     assert r.outage and r.tokens == 9000 and r.error == "You've hit your limit"
-
-
-def test_jobs_that_were_stopped_for_using_too_much_still_correct_the_estimate(tmp_path):
-    p = tmp_path / "h.jsonl"
-    write_hist(p, [dict(kind="tests", model="haiku", est=1000, tokens=t, usd=0.1, ok=False) for t in (3000, 200)])
-    assert Calibration(path=p).ratio("tests") == 3.0  # the one that failed early says nothing
 
 
 def test_a_state_folder_that_cannot_be_written_is_an_error_with_its_path(repo, monkeypatch, tmp_path, capsys):

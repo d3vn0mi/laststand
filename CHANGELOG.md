@@ -8,6 +8,15 @@ settled.
 
 ## [Unreleased]
 
+### Changed
+
+- laststand still learns from your jobs how much they really need, but a single one that is out of the ordinary no
+  longer moves the estimates of all others. What holds on your machine is known after three.
+  [Learning](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#learning) has the rule.
+- The history keeps the size of what a job was about, and no longer what laststand had thought of it. If you change
+  `tokens` or `per-token` of a job in a settings file, the new numbers hold at once. What older versions have written
+  there goes on counting for prices and speeds, but not for sizes.
+
 ## [0.5.0] - 2027-01-02
 
 Your own `config.toml` can now say which login of Claude Code pays for which repositories.

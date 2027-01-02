@@ -428,12 +428,15 @@ relative one would lead to a file of the repository, and that could send the cod
 
 ## Learning
 
-Each real job adds a line to `~/.laststand/history.jsonl` (`LASTSTAND_HOME` moves it): its kind, its model, the
-estimate, the real tokens, dollars and seconds. No names, paths or prompts are kept. The next plan uses it for:
+Each real job adds a line to `~/.laststand/history.jsonl` (`LASTSTAND_HOME` moves it): its kind, its model, the size of
+what it was about, the real tokens, dollars and seconds. No names, paths or prompts are kept. The next plan uses it for:
 
-- **Size.** The median of real tokens over estimated tokens, for jobs of the same kind and model. If there is none yet,
-  it is that of the same kind, or of all jobs. It stays between a quarter and four times the starting point. A failed
-  job counts only if it had already used more than its estimate.
+- **Size.** How many times what the [numbers of its kind](jobs.md#all-keys) say a job has really needed: the median of
+  those of the same kind and model. It starts as if two had needed what such jobs with other models say, and
+  that in turn with what all other kinds say. So a single job that is out of the ordinary changes nothing, and what
+  holds on your machine is known after three. It stays between a quarter and four times the starting point. A failed job
+  counts only if it had already used more than its estimate. Lines that 0.5 or an older version has written do not count
+  here, because they do not have that size.
 - **Price.** The median dollars per token for each model. Before the first job it comes from list prices of
   2026-12-27.
 - **Time.** The median tokens per second for each model, or for all if there is no job with that one yet. Before the

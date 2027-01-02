@@ -840,8 +840,8 @@ def test_a_repository_without_tests_does_not_drift_away_from_editing(shop, calib
 
 
 def test_estimates_are_those_of_the_model(tmp_path):
-    rows = [dict(kind="tests", model=m, est=1000, tokens=n, usd=0.01, ok=True)
-            for m, n in (("haiku", 2000), ("haiku", 2000), ("opus", 500))]
+    rows = [dict(kind="tests", model=m, guess=1000, tokens=n, usd=0.01, ok=True)
+            for m, n in [("haiku", 2000)] * 6 + [("opus", 500)] * 3]
     calib = laststand.Calibration(tmp_path / "history.jsonl")
     for row in rows:
         calib.record(**row)
@@ -909,7 +909,8 @@ def test_scan_shows_every_job_and_says_which_are_not_offered(shop, calib, monkey
 def test_why_a_job_has_its_value_and_its_size(shop, calib, monkeypatch, capsys):
     assert "value" not in cli(capsys, "plan", shop, "-b", "$0.0001", "--why")[1]  # not enough for a single one
     past = past_with(*[("todo", "haiku", "rejected")] * 4)
-    calib.record(kind="todo", model="haiku", est=1000, tokens=3000, usd=0.01, ok=True)
+    for _ in range(3):
+        calib.record(kind="todo", model="haiku", guess=1000, tokens=3000, usd=0.01, ok=True)
     tasks = build_tasks(scan(shop))
     price(tasks, "find bugs", parse_budget("20M"), ["haiku", "opus"], calib, past=past)
     for t in tasks:

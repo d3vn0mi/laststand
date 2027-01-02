@@ -1668,6 +1668,19 @@ def _num(x) -> float:
     return float(x) if ok else 0.0
 
 
+def about(t: Task) -> dict:
+    """What the history keeps to tell the size of a job by: that of its subject, or what a model has guessed."""
+    return dict(kind=t.kind, **(dict(guess=t.est_override) if t.est_override else dict(size=t.target_tokens)))
+
+
+def expected(row: dict) -> float:
+    """How many tokens a job of the history would be thought to need today, before anything is learned: what a session
+    takes in any case, and so much for each token of its subject. 0: nobody can say. The lines of 0.5 and before only
+    have what that version has thought, and its numbers were others."""
+    k, size = KINDS.get(str(row.get("kind"))), row.get("size")
+    return _num(row.get("guess")) or (k.tokens + k.per_token * size if k and _num(size) == size else 0.0)
+
+
 class Calibration:
     """Learns from past real runs: how wrong token estimates are per job kind,
     and the real $/token per model."""
@@ -1688,14 +1701,17 @@ class Calibration:
                 self.rows.append(row)
 
     def ratio(self, kind: str, model: str = "") -> float:
-        """actual / uncalibrated estimate. Falls back to the ratio of the kind with any model, and then to
-        that of all kinds, so one real job already corrects every estimate on this machine. A failed job
-        counts if it had passed its estimate: that was too low, whatever else went wrong."""
-        seen = [(_num(r.get("tokens")) / _num(r.get("est")), r.get("kind"), r.get("model")) for r in self.rows
-                if _num(r.get("est")) > 0 and _num(r.get("tokens")) > (0 if r.get("ok") else _num(r.get("est")))]
-        xs = ([x for x, k, m in seen if (k, m) == (kind, model)] or [x for x, k, _ in seen if k == kind]
-              or [x for x, *_ in seen])
-        return min(4.0, max(0.25, statistics.median(xs[-20:]))) if xs else 1.0
+        """How many times what is expected of it a job really needs: the median of those of this kind with this model.
+        It starts as if two had needed what those with other models say, and that in turn with what the other kinds
+        say. So a single one that is out of the ordinary changes nothing, and what holds here is known after three.
+        A failed job counts if it had passed its estimate: that was too low, whatever else went wrong."""
+        seen = [(_num(r.get("tokens")) / est, r.get("kind"), r.get("model")) for r in self.rows
+                if (est := expected(r)) > 0 and _num(r.get("tokens")) > (0 if r.get("ok") else est)]
+        ratio = 1.0
+        for xs in ([x for x, k, _ in seen if k != kind], [x for x, k, m in seen if k == kind and m != model],
+                   [x for x, k, m in seen if (k, m) == (kind, model)]):
+            ratio = statistics.median([ratio, ratio, *xs[-20:]])
+        return min(4.0, max(0.25, ratio))
 
     def usd_per_token(self, model: str) -> float:
         prior = MODELS.get(model, MODELS["sonnet"])["price"] * TYPICAL / 1e6
@@ -1725,9 +1741,8 @@ class Calibration:
 # ----------------------------------------------------------------- pricing + optimizer
 
 def base_tokens(t: Task) -> int:
-    """Estimate before calibration: session overhead + multiplier x target size."""
-    k = KINDS[t.kind]
-    return int(t.est_override or (k.tokens + k.per_token * t.target_tokens))
+    """Estimate before calibration."""
+    return int(expected(about(t)))
 
 
 def estimate_tokens(t: Task, calib: Calibration, model: str = "") -> int:
@@ -3698,8 +3713,8 @@ class Run:
                 self.made.append(entry)
             self.settle(job, status, "failed" if not res.ok else "unverified" if task.write else "report")
         if res.known and res.tokens > 0 and not self.mock:
-            self.calib.record(ts=self.stamp, kind=task.kind, model=job.opt.model, est=base_tokens(task),
-                              tokens=res.tokens, usd=res.usd, ok=res.ok, seconds=round(res.seconds, 1))
+            self.calib.record(ts=self.stamp, **about(task), model=job.opt.model, tokens=res.tokens, usd=res.usd,
+                              ok=res.ok, seconds=round(res.seconds, 1))
 
     def land(self) -> None:
         """Put what the next job has made on top of all that has landed before, and have it tested. So the tests see

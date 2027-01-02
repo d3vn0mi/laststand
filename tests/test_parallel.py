@@ -704,7 +704,7 @@ def test_a_copy_that_cannot_be_made_does_not_end_the_jobs_at_work(repo, calib, m
 # ------------------------------------------------------------ time
 
 def learned(calib, model, speed):
-    calib.rows.append(dict(kind="custom", model=model, est=20_000, tokens=20_000, usd=0.1, ok=True,
+    calib.rows.append(dict(kind="custom", model=model, guess=20_000, tokens=20_000, usd=0.1, ok=True,
                            seconds=20_000 / speed))
 
 
