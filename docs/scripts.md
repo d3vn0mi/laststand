@@ -98,7 +98,7 @@ This is the record that each run leaves in `~/.laststand`, and where its report 
 | `report` | The file to read |
 | `jobs` | What has run, in the order in which it began: [jobs](#jobs) |
 | `skipped` | The titles of all others |
-| `value` | What the jobs were worth that have brought something, by the score of the plan. Unfinished ones count in full |
+| `value` | What the jobs were worth that went well, by the score of the plan. Unfinished ones count in full |
 | `stamp`, `began` | Its name, and when it began |
 | `mock` | `true` for `--executor mock` |
 | `base`, `tip`, `folder`, `left` | For laststand itself: [Done before](how-it-works.md#done-before) goes by these |

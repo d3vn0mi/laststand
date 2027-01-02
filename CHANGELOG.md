@@ -10,11 +10,11 @@ settled.
 
 ### Changed
 
-- Work of a job that was stopped, for example at its cap or by your usage limit, now lands if your tests pass with it
-  and look at every file that it has changed. Before, it was only ever kept as a patch. It counts as *unfinished*: the
-  status, the report and the title of the commit say so. The job is offered again once you have taken that work over, or
-  have thrown it away. [Tested](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#tested) has the
-  rules.
+- Work of a job that was stopped, for example at its cap or by your usage limit, now lands if it is in a single file
+  that your tests look at: they pass with it, and fail once it is broken. Before, it was only ever kept as a patch. It
+  counts as *unfinished*: the status, the report and the title of the commit say so. The job is offered again once you
+  have taken that work over, or have thrown it away.
+  [Tested](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#tested) has the rules.
 - Programs that read the record of a run or `run --json` can find a new `verdict`, `unfinished`.
 - First estimates are closer to what jobs really need: higher ones for `tests`, `bughunt`, `security`, `docs`, `review`,
   `commits` and `arch`. Of 52 real jobs, 11 had used at least twice what they were thought to need before anything is

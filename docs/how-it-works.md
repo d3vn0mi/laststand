@@ -85,11 +85,12 @@ A run does not buy what an earlier one has already done. A job is not offered ag
 The second rule also goes for work that you have thrown away, since it would probably come out the same. Jobs that have
 failed or were parked are offered again, and so is everything that you ask for with `--task` or `--write-task`. A job
 that is [not finished](#tested) is offered again once you have taken over what it has done, or have thrown it away. So a
-`tests` job can come back although some of its tests are there by then. What `--smart` proposes is not compared with
-earlier runs either. The review of recent commits only covers those that have arrived since the last one, up to ten, and
-not those of the run itself, which has reviewed them. It leaves out folders that
-[another login](settings.md#several-logins) is there for. If their diff has more than 200,000 characters, it only gets
-the beginning, with the newest commits, and is asked to say what it has seen. A file with a new name is a new file.
+`tests` job can come back although some of its tests are there by then, but not if you have changed those while taking
+them over: then they could just as well be yours. What `--smart` proposes is not compared with earlier runs either. The
+review of recent commits only covers those that have arrived since the last one, up to ten, and not those of the run
+itself, which has reviewed them. It leaves out folders that [another login](settings.md#several-logins) is there for. If
+their diff has more than 200,000 characters, it only gets the beginning, with the newest commits, and is asked to say
+what it has seen. A file with a new name is a new file.
 
 A job of [your own kinds](jobs.md) looks at the file that its line names. If it names none, the job is done for good,
 until the line says something else. One without a line is about the whole repository.
@@ -287,24 +288,22 @@ Other jobs go on meanwhile, but none on the same file. With a deadline, an editi
 for its tests as well.
 
 **Work that is not finished is tested as well.** A job can be stopped at its cap or by your usage limit, and what it
-has done by then is paid for. It lands as *unfinished* if your tests pass with it, and look at every file that it has
-changed: laststand breaks one after the other, and they must fail each time. Tests that the job has written only have to
-show this if there is nothing else. The status says what has stopped the job, and the title of the commit ends with
-`(unfinished)`. See whether it makes sense without the rest, because your tests only notice what they check. Each
-editing job is told that it can be stopped at any time: it should begin with what matters most, and finish each change
-before the next one.
+has done by then is paid for. It lands as *unfinished* if it has changed a single file, and your tests show that they
+look at that one: they pass with it, and fail once it is broken. Tests for it may come along, if nothing was taken out
+of those that you had, and so may empty files. In a second file there could be half a change that no test notices. The
+status says what has stopped the job, and the title of the commit ends with `(unfinished)`. See whether it makes sense
+without the rest, because your tests only notice what they check. Each editing job is told that it can be stopped at
+any time: it should begin with what matters most, and finish each change before the next one.
 
-Without that proof, work that is not finished does not land. It is kept as a patch, and the status says what the tests
-have found. That is also so if it has deleted a file, or has changed one that laststand cannot break, such as a README.
-And it is so if there are more than five files, as each of them takes as long as all your tests. After the deadline or
-Ctrl-C they do not run any more: what they have not looked at by then stays a patch.
+All other work that is not finished is kept as a patch, and the status says what the tests have found. After the
+deadline or Ctrl-C they do not run any more: what they have not looked at by then stays a patch.
 
 After two failures in a row laststand also runs the tests without any new work. If they fail then too, it is not the
 jobs' fault. Maybe a server is down that they need. No other editing job starts then, because its work could not land.
 
 **Verified means two things: your tests pass with this work, and they fail once the code that it has changed is
 broken.** For that, laststand runs them a second time. So at least one of them looks at that code, or at a part of it if
-the job has changed several files. All other work that lands is *unverified*, and its status says why:
+the job has changed several files. All other finished work that lands is *unverified*, and its status says why:
 
 - The tests pass all the same. They never look at that code. Or the job has only written tests, and nothing runs them.
 - laststand cannot tell. The job has changed something else than code, such as a README or a CI workflow, or it has only
@@ -447,13 +446,13 @@ what it was about (or what a model has guessed that it needs), the real tokens, 
 ended well and was over its estimate. If a settings file has numbers of its own for this kind, they are kept as well. No
 names, paths or prompts are. The next plan uses it for:
 
-- **Size.** How many times what the [numbers of its kind](#jobs) say a job has really needed: the median of
-  those of the same kind and model. It starts as if two had needed what such jobs with other models say, and
-  that in turn with what all other kinds say. So a single job that is out of the ordinary changes nothing, and what
-  holds on your machine is known after three. It stays between a quarter and four times the starting point. A failed job
-  counts only if it had already used more than its estimate. If a settings file has other numbers for a kind by now, or
-  if another repository has, the jobs from before that do not count here. Nor do lines that 0.5 or an older version has
-  written: they do not have that size.
+- **Size.** How many times what was [expected of it](#jobs) a job has really needed: the median of those of the same
+  kind and model. It starts as if two had needed what such jobs with other models say, and that in turn with what all
+  other kinds say. So a single job that is out of the ordinary changes nothing, and what holds on your machine is known
+  after three. It stays between a quarter and four times the starting point. A failed job counts only if it had already
+  used more than its estimate. And any job counts only as long as its kind has the same numbers here as it had there and
+  then: a settings file can change them. Lines that 0.5 or an older version has written do not count, because they do
+  not have that size.
 - **Price.** The median dollars per token for each model. Before the first job it comes from list prices of
   2026-12-27.
 - **Time.** The median tokens per second for each model, or for all if there is no job with that one yet. Before the

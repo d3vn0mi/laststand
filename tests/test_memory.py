@@ -687,6 +687,24 @@ def test_unfinished_tests_are_offered_again_although_the_file_has_some_now(shop,
     assert task.id not in offered(shop)[0]
 
 
+@pytest.mark.parametrize("fates, again", [
+    ("merge, throw away", True), ("merge, throw away, throw away", True), ("squash, throw away", True),
+    ("throw away, merge", True), ("merge, wait", False),
+])
+def test_tests_that_were_taken_over_half_done_are_not_enough_whatever_became_of_later_ones(shop, calib, monkeypatch,
+                                                                                           fates, again):
+    [task] = [t for t in offered(shop)[0].values() if (t.kind, t.file) == ("tests", "src/a.py")]
+
+    def once(name, text):
+        def job(folder, prompt, live):
+            write(folder, name, text)
+            return Result(False, 5000, 0.02, error="stopped at its cost cap")
+        return judged(shop, calib, monkeypatch, Trial(), [task], work=job)
+    for n, then in enumerate(fates.split(", ")):
+        decide(shop, once(f"tests/test_more_{n}.py" if then == "throw away" else "tests/test_a.py", f"# {n}\n"), then)
+    assert (task.id in offered(shop)[0]) == again
+
+
 @pytest.mark.parametrize("first", ["verified", "unfinished"])
 def test_what_waits_for_the_user_goes_on_waiting_if_a_later_run_has_not_finished_it(shop, calib, monkeypatch, first):
     """As after --again. There are two branches with tests for that file, and the user has only decided about one."""

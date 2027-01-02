@@ -1,6 +1,7 @@
 """The gate: what the jobs have made lands only if the user's tests pass with all of it together."""
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -1243,20 +1244,29 @@ def test_unfinished_work_that_nobody_can_vouch_for_stays_a_patch(tested, calib, 
 
 
 @pytest.mark.parametrize("files, told", [
-    ("src/a.py src/b.py tests/test_a.py", ""),
-    ("src/a.py lib/b.py", "they do not look at lib/b.py"),
-    ("lib/a.py src/b.py", "they do not look at lib/a.py"),
-    ("src/a.py notes.md", "laststand cannot tell whether they look at notes.md"),
-    ("src/a.py src/old.py", "laststand cannot tell whether they look at src/old.py"),  # the job has deleted that one
+    ("src/a.py", ""),
+    ("src/a.py tests/test_a.py tests/test_b.py", ""),
     ("src/a.py src/new/__init__.py", ""),  # that one is empty
+    ("src/new/__init__.py", "laststand cannot tell whether they look at src/new/__init__.py"),
+    ("lib/a.py", "they do not look at lib/a.py"),
+    ("lib/a.py src/new/__init__.py", "they do not look at lib/a.py"),
+    ("src/a.py lib/b.py", "laststand cannot tell whether they look at lib/b.py, src/a.py"),
+    ("src/a.py src/b.py", "laststand cannot tell whether they look at src/a.py, src/b.py"),
+    ("src/a.py notes.md", "laststand cannot tell whether they look at notes.md, src/a.py"),
+    ("notes.md", "laststand cannot tell whether they look at notes.md"),
+    ("src/a.py src/old.py", "laststand cannot tell whether they look at src/a.py, src/old.py"),  # old.py is gone then
+    ("src/old.py", "laststand cannot tell whether they look at src/old.py"),
     ("tests/test_a.py tests/__init__.py", "they do not look at tests/test_a.py"),
-    ("src/a.py src/b.py src/c.py src/d.py src/e.py", ""),
-    ("src/a.py src/b.py src/c.py src/d.py src/e.py src/f.py src/g.py",
-     "laststand cannot tell whether they look at src/f.py, src/g.py"),  # each takes the time of all the tests
+    ("tests/test_a.py tests/test_b.py", "laststand cannot tell whether they look at tests/test_a.py, tests/test_b.py"),
+    ("src/a.py tests/data.json", "laststand cannot tell whether they look at src/a.py, tests/data.json"),
+    ("src/a.py spec/api.yaml", "laststand cannot tell whether they look at spec/api.yaml, src/a.py"),
 ])
 @pytest.mark.parametrize("done", [False, True])
-def test_the_tests_have_to_look_at_each_file_of_unfinished_work(tested, calib, monkeypatch, files, told, done):
-    """It can be half done in only one of them. If somebody has said that it is done, a part of it is enough."""
+def test_unfinished_work_has_to_be_in_one_file_that_the_tests_look_at(tested, calib, monkeypatch, trials, files, told,
+                                                                      done):
+    """Any other file could be half done, and nobody would notice. Tests for it may come along. If somebody has said
+    that the work is done, it is enough that they look at a part of it. Neither takes more than two runs of the tests,
+    because that is what a deadline leaves time for."""
     write(tested, "src/old.py", "x = 0\n")
     sh(tested, "add", "-A")
     sh(tested, "commit", "-q", "-m", "an old one")
@@ -1271,8 +1281,8 @@ def test_the_tests_have_to_look_at_each_file_of_unfinished_work(tested, calib, m
     Team(monkeypatch, work=job)
     r = run(tested, calib, edits("src/a.py"))
     [job] = r["jobs"]
-    assert job["verdict"] == (("verified" if "src" in files else "unverified") if done else
-                              "failed" if told else "unfinished")
+    enough = "verified" if re.search(r"src/(a|b)\.py", files) else "unverified"
+    assert job["verdict"] == (enough if done else "failed" if told else "unfinished") and len(trials) <= 2 + 2
     if told and not done:
         assert job["status"].startswith("failed: stopped at its cost cap. The tests pass with what it has done, but "
                                         f"{told} (")
@@ -1581,21 +1591,6 @@ def test_both_runs_of_the_tests_count(tested, calib, monkeypatch, trials):
     team = Team(monkeypatch, 1, lambda folder, prompt, live: write(folder, f"src/{prompt[-1]}.py", "x = 1\n"), 0.1)
     r = run(tested, calib, edits(*"abc"), 4, deadline=time.time() + session_time(calib) + 2500)
     assert team.peak == 1 and set(verdicts(r).values()) == {"verified"} and len(r["jobs"]) == 3
-
-
-@pytest.mark.parametrize("first, second", [(1000.0, 10.0), (10.0, 1000.0)])
-def test_the_longest_look_at_unfinished_work_counts(tested, calib, monkeypatch, trials, first, second):
-    """Each of its files has one of its own: here, these are the fourth and the fifth run of the tests. The next job
-    would have had the time before that, but not for both at once."""
-    trials.takes = {1: 150.0, 2: 150.0, 3: 10.0, 4: first, 5: second}.__getitem__
-
-    def job(folder, prompt, live):
-        write(folder, "src/a.py", "x = 1\n")
-        write(folder, "src/b.py", "x = 1\n")
-        return Result(False, 5000, 0.02, error="stopped at its cost cap")
-    Team(monkeypatch, 1, job)
-    r = run(tested, calib, edits("src/a.py", "src/b.py"), deadline=time.time() + session_time(calib) + 500)
-    assert verdicts(r) == {"edit 1": "unfinished"} and r["stop"] == "deadline reached" and len(trials) == 5
 
 
 def test_without_time_for_the_tests_only_jobs_that_read_start(tested, calib, monkeypatch, trials):

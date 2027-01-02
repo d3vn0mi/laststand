@@ -1140,8 +1140,9 @@ JS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".sv
 PY_TEST_RE = re.compile(r"^(test_.*|tests?|.*_test)\.py$", re.I)  # a test folder also has Python that is no test
 RUST_TEST = r"#\[([a-z_]+::)*test"  # they are in the source files
 # Files with these endings have their tests set up in the same way. Each other ending is a language of its own.
-LANGUAGES = (dict.fromkeys(JS, "JS") | dict.fromkeys(JVM, "JVM")
-             | dict.fromkeys((".c", ".cc", ".cpp", ".h", ".hpp"), "C") | dict.fromkeys((".ex", ".exs"), "Elixir"))
+LANGUAGES = {ending: name for name, endings in {
+    "JS": JS, "JVM": JVM, "C": {".c", ".cc", ".cpp", ".h", ".hpp"}, "Elixir": {".ex", ".exs"}, "Perl": {".pl", ".pm"},
+    "shell": {".sh", ".bash", ".zsh", ".ksh"}}.items() for ending in endings}
 
 
 def language(path: str) -> str:
@@ -1478,7 +1479,7 @@ class Past:
                 if j["verdict"] in DONE or fate == "unfinished":  # its branch still waits for the user
                     self.done[j["id"]] = r, fate
                     self.half.pop(j["id"], None)
-                elif j["verdict"] == "unfinished":
+                elif j["verdict"] == "unfinished" and self.half.get(j["id"]) != "kept":  # that part is still there
                     self.half[j["id"]] = fate
             self.note(j["kind"], j["model"], fate)
 
@@ -3901,35 +3902,30 @@ class Run:
     def doubt(self, job: Job, trial: Trial) -> str:
         """The tests pass with what a job has made. Why that may say little about it, or "". The job may have taken
         something out of the tests, or changed how they are run. Or they do not look at it at all: then they still pass
-        once it is broken. A part of it is enough, unless its session was stopped. Then any file can be half done."""
+        once it is broken.
+
+        If the work is done, it is enough that they look at a part of it. But if the session was stopped, any file can
+        be half done, and one more run of the tests can only vouch for one. So then nothing else may have changed,
+        except for tests and files without content."""
         said = git(self.root, "diff-tree", "-r", "--no-renames", "--numstat", "-z", self.tip, job.commit, check=True)
         changes = [change.split("\t", 2) for change in said.split("\0") if change]
         if judges := [path for _, gone, path in changes if gone != "0" and is_test_path(path) or self.decides(path)]:
             return f", but look at its changes to {some(judges)}: they decide what the tests say"
+        if job.failed:
+            changes = [change for change in changes if change[:2] != ["0", "0"]] or changes
         changed = [path for *_, path in changes]
-        code = [path for path in changed if can_break(path)]
-        code = [path for path in code if not is_test_path(path)] or code
-        broken = self.bench.there(code)
-        parts, unknown = [broken] if broken else [], code or changed
-        if job.failed:  # each file takes as long as all the tests do, and other jobs wait for theirs. So not too many
-            parts = [(path,) for path in broken[:5]]
-            if left := [path for new, gone, path in changes if (path,) not in parts and not is_test_path(path)
-                        and not new == gone == "0"]:  # in an empty one, there is nothing to look at
-                parts, unknown = [], left
-        for part in parts:
-            if self.ended():
-                break
+        tests = [path for path in changed if can_break(path) and is_test_path(path)]
+        code = [path for path in changed if path not in tests and (job.failed or can_break(path))] or tests
+        broken = self.bench.there(path for path in code if can_break(path))
+        if broken and not (job.failed and len(code) > 1 or self.ended()):
             job.live = Live(testing="the tests are")
-            again = self.bench.run(job.commit, job.live, part)
-            trial.more = max(trial.more, again.seconds)
+            again = self.bench.run(job.commit, job.live, broken)
+            trial.more = again.seconds
             if not again.why:
-                return f", but they do not look at {some(part)}"
-            if again.none:
-                break
-        else:
-            if parts:
+                return f", but they do not look at {some(broken)}"
+            if not again.none:
                 return ""
-        return f", but laststand cannot tell whether they look at {some(unknown)}"
+        return f", but laststand cannot tell whether they look at {some(code or changed)}"
 
     def judge(self, job: Job) -> None:
         """The tests have looked at what a job has made, together with all that has landed before. If its session was

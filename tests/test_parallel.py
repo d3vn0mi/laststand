@@ -150,6 +150,7 @@ def test_the_first_tests_in_a_language_are_the_work_of_one_job(repo, calib, monk
 
 @pytest.mark.parametrize("endings", [
     ".js .jsx .ts .tsx .mjs .cjs .mts .cts .vue .svelte", ".java .kt .scala", ".c .cc .cpp .h .hpp", ".ex .exs",
+    ".pl .pm", ".sh .bash .zsh .ksh",
 ])
 def test_all_of_these_are_one_language(endings):
     [name] = {laststand.language(f"src/x{ending}") for ending in endings.split()}
