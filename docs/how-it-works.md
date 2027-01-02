@@ -48,7 +48,7 @@ targets. Each finding turns into a job:
 
 | Kind | Edits | One job per | Worth | Cost: tokens per start | plus, per token of the target |
 |---|---|---|---|---|---|
-| `tests` | yes | source file of 20 lines or more without a test named after it or a Rust `#[cfg(test)]` attribute | 60 | 21,000 | 9.5 |
+| `tests` | yes | source file of 20 lines or more [without a test](#languages) | 60 | 21,000 | 9.5 |
 | `todo` | yes | source file with TODO, FIXME, HACK or XXX | 45 | 6,000 | 4.0 |
 | `bughunt` | yes | busy source file of 50 lines or more | 70 | 18,000 | 4.2 |
 | `refactor` | yes | source file of 300 lines or more | 30 | 6,000 | 7.5 |
@@ -70,6 +70,39 @@ They can also change the numbers in this table, and describe [kinds of your own]
 
 There are at most five jobs of a kind at first, fewer for `bughunt` and `refactor`. In burn mode the scan
 goes further down the list until there is enough work for the whole budget.
+
+## Languages
+
+Whether a file is source goes by its ending. These languages are known, and laststand can do more in some than in
+others:
+
+| Language | It finds [the command for the tests](#tested) | Work can be [*verified*](#tested) |
+|---|---|---|
+| C#, Go, Java, JavaScript, Kotlin, PHP, Python, Ruby, Rust, Scala, Svelte, Swift, TypeScript, Vue | yes | yes |
+| C, C++, Dart, Elixir, Lua, Perl, shell | no | yes |
+| Astro, Groovy | yes | no |
+| Clojure, Erlang, F#, Gleam, Haskell, Julia, MATLAB, Objective-C, OCaml, PowerShell, R, Solidity, Zig | no | no |
+
+Where it does not find the command, name it with `--test`. A `Makefile` with a target called `test` helps as well.
+Work that cannot be *verified* still has to pass your tests. But whether they look at it, laststand cannot tell. It
+would have to break the file on purpose, and only does that if somebody knows what happens then.
+
+Shell scripts are those for sh, bash, zsh and ksh. `code` in the [settings](settings.md) adds other file types. They
+count like the languages in the last row. Two are left out on purpose: GDScript (`.gd`), because Godot projects also
+have the add-ons of others in them, and Visual Basic (`.vb`), where many files are written by a form designer.
+
+**Whether a file has a test goes by the names.** `cart_test.exs`, `Cart.Tests.ps1` and `TestCart.java` are about a file
+called `cart`, and so is each `cart` in a folder such as `tests` or `spec`. Upper and lower case do not matter, nor what
+is between the words: `user-agent.spec.ts` is about `UserAgent.vue`. In Rust, Zig and Erlang a test can also be in the
+file itself.
+
+One `test_utils.py` counts for every `utils.py` in the repository, and parts of a name count as well:
+`test_api_client.py` is also about `api.py` and `client.py`. So laststand misses some files that nothing tests. That
+costs less than to pay for tests that are there already.
+
+No job writes tests for files that only set up tools or declare types, such as `vite.config.ts`, `build.zig` or
+`types.d.ts`. Files with the ending `.exs` only count if they are tests. In Elixir all others are scripts, such as
+migrations, and no job is about those.
 
 ## Done before
 
@@ -247,7 +280,7 @@ folder. The first one that fits is taken:
 | a `package.json` with a script called `test` | `npm test`, or the same with `pnpm`, `yarn` or `bun`, if there is a lock file of theirs |
 | a `composer.json` with a script called `test` | `composer test` |
 | tests in Python, such as `test_a.py` or `a_test.py` | `python -m pytest`. If nothing mentions pytest: `python -m unittest`, or `python manage.py test` for Django |
-| tests in Go, Rust, Java, Kotlin, Scala, Swift, C#, PHP or Ruby, and the file that their usual tool needs | `go test ./...`, `cargo test`, `mvn test`, `gradle test`, `sbt test`, `swift test`, `dotnet test`, `php vendor/bin/phpunit`, `bundle exec rspec` or `bundle exec rake test`. A wrapper such as `./gradlew` comes first |
+| tests in Go, Rust, Java, Kotlin, Scala, Groovy, Swift, C#, PHP or Ruby, and the file that their usual tool needs | `go test ./...`, `cargo test`, `mvn test`, `gradle test`, `sbt test`, `swift test`, `dotnet test`, `php vendor/bin/phpunit`, `bundle exec rspec` or `bundle exec rake test`. A wrapper such as `./gradlew` comes first |
 
 If several fit, as in a project with two languages, they run one after the other: `npm test && go test ./...`. Python
 gets `uv run` in front if there is a `uv.lock` and no virtual environment.
@@ -274,8 +307,8 @@ tests have failed, nobody notices.
 For your tests this is as if somebody had made a typing error in every file. Most just fail. A careless script could go
 on, and delete `"$folder"/*` although nobody has set `$folder`. So laststand breaks scripts for `sh`, bash, zsh, ksh and
 Perl in a way that also ends the script which loads them. Scripts for fish, csh or PowerShell go on whatever stands in
-there, so it never breaks those, nor files of any other type that it does not know. Work on such files is only ever
-*unverified*. `set -eu` at the beginning of your own scripts helps in all the other cases.
+there, so it never breaks those, nor files in [other languages](#languages) where nobody knows that. Work on such files
+is only ever *unverified*. `set -eu` at the beginning of your own scripts helps in all the other cases.
 
 **Then each editing job is put to the test**, one after the other: its work on top of all that has landed before. So
 the tests always see everything together. Two jobs can each pass them alone, and fail them together.

@@ -223,8 +223,9 @@ about JSON.
 
 1. **Scan.** It reads the repository on your machine, without a model: file sizes, how often files
    change, TODO markers, source files without tests, a missing README or CI, dependency manifests.
-   For example, `cart_test.dart` tells the scan that `cart.dart` already has a test.
-   Rust files with a `#[cfg(test)]` attribute count as tested.
+   For example, `cart_test.dart` tells the scan that `cart.dart` already has a test. It knows
+   [many languages](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#languages) by the endings of
+   their files, and a setting adds others.
 2. **Build jobs.** Write tests, resolve TODOs, hunt bugs, simplify, write the README or a CI workflow,
    audit security and dependencies, review recent changes, map the architecture, and what you have added yourself.
    What earlier runs have done is left out.
@@ -354,7 +355,9 @@ half as much as Opus, Haiku a fortieth.
 - It sees how many percent of your plan are used, but nobody says how many tokens one is. So it cannot tell what share
   of your limit a budget is.
 - It knows how the tests of common tools are run, in the folder that you name or in one above it. In a repository with
-  several projects side by side, name the command yourself with `--test`.
+  several projects side by side, and in
+  [some languages](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#languages), name the command
+  yourself with `--test`.
 - Several repositories take turns, so that takes longer than side by side.
 - A repository has one login. Once that is used up, laststand does not go on with another plan of yours. Whether it may
   is [an open question](https://github.com/d3vn0mi/laststand/issues/10).

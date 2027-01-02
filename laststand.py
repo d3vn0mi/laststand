@@ -77,8 +77,10 @@ smart = false
 smart-model = "haiku"
 thrifty = false
 only = []
-code = [".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".rb", ".php", ".c", ".cc", ".cpp", ".h", ".hpp",
-        ".cs", ".kt", ".swift", ".scala", ".sh", ".lua", ".dart"]
+code = [".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".vue", ".svelte", ".astro", ".go", ".rs",
+        ".zig", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".m", ".mm", ".swift", ".cs", ".fs", ".java",
+        ".kt", ".scala", ".groovy", ".clj", ".cljs", ".cljc", ".dart", ".rb", ".php", ".pl", ".pm", ".t", ".lua", ".r",
+        ".jl", ".ex", ".erl", ".gleam", ".hs", ".ml", ".sol", ".sh", ".bash", ".zsh", ".ksh", ".bats", ".ps1", ".psm1"]
 
 # price: list price in $ per million input tokens on 2026-12-27 (Haiku 5.5, Sonnet 5.6, Opus 5.6)
 # quality: scales the value that a job delivers
@@ -360,7 +362,7 @@ RULES_READ = (
     "report. It is read as plain text, so prefer lists to tables."
 )
 
-SKIP_DIRS = {"node_modules", "venv", "__pycache__", "dist", "build", "target", "vendor",
+SKIP_DIRS = {"node_modules", "venv", "renv", "__pycache__", "dist", "build", "target", "vendor",
              "third_party", "site-packages", "coverage"}
 MAX_FILES = 20_000  # source files that a scan reads
 BIG = 400_000  # bytes. It reads no file that has more
@@ -371,10 +373,15 @@ READMES = ("README.md", "README.rst", "README.txt", "README", "readme.md")
 CI = [".github/workflows", ".gitlab-ci.yml", ".circleci", "Jenkinsfile"]
 CI_FILE = ".github/workflows/ci.yml"  # the one that a job of ours makes
 TODO_RE = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b")
-TEST_DIRS = {"test", "tests", "spec", "specs", "__tests__", "testing"}
+TEST_DIRS = {"test", "tests", "tst", "spec", "specs", "__tests__", "testing"}
 TEST_FILE_RE = re.compile(
-    r"^(tests?\.[a-z0-9]+|test_.*|conftest\.py|.*_tests?\.[a-z0-9]+|.*[._-](test|spec)\.[a-z0-9]+)$", re.I)
+    r"^(tests?\.[a-z0-9]+|test_.*|conftest\.py|.*[._-](tests?|spec)(-d)?\.[a-z0-9]+|.*\.(t|bats))$", re.I)
 TEST_CAMEL_RE = re.compile(r"^.*[a-z0-9](Test|Tests|Spec)\.[A-Za-z0-9]+$")  # FooTest.java
+# Nobody writes tests for these: they only say how to build and check the others, or which types there are. Some of
+# the names only mean that at the top: shop/setup.py is a part of the program.
+NO_TESTS_RE = re.compile(
+    r"^(setup\.py|(project|build)\.clj)$|(^|/)(docs?/(source/)?conf\.py|noxfile\.py|Package\.swift|build\.zig"
+    r"|(Makefile|Build)\.PL|([Gg]ulp|[Gg]runt)file\.[cm]?[jt]s|\.\w+rc\.[cm]?js|[^/]+\.(conf|config|d)\.[cm]?[jt]s)$")
 
 
 # ----------------------------------------------------------------- helpers
@@ -907,7 +914,8 @@ def kind_of(name: str) -> str:
 def is_test_path(rel: str) -> bool:
     """A test lives in a test directory or follows a test file naming convention."""
     *dirs, name = rel.split("/")
-    return (any(d.lower() in TEST_DIRS for d in dirs)
+    return (dirs[:1] == ["t"]  # as in Perl. Further down it can be a route of a website: app/t/[topic]/page.tsx
+            or any(d.lower() in TEST_DIRS for d in dirs)
             or bool(TEST_FILE_RE.match(name) or TEST_CAMEL_RE.match(name)))
 
 
@@ -931,8 +939,10 @@ def look_at(root: Path, name: str) -> FileInfo | None:
         return None
     text = (root / name).read_text(encoding="utf-8", errors="ignore")
     lines = text.count("\n") + (not text.endswith("\n"))
+    ending = Path(name).suffix.lower()
     # Rust unit tests commonly live alongside the implementation, behind #[cfg(test)].
-    inline = name.lower().endswith(".rs") and bool(re.search(r"(?m)^[ \t]*#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]", text))
+    inside = r"^[ \t]*#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]" if ending == ".rs" else TESTS_INSIDE.get(ending)
+    inline = bool(inside and re.search(inside, text, re.M))
     return FileInfo(name, size, lines, len(TODO_RE.findall(text)), is_test_path(name), has_inline_tests=inline)
 
 
@@ -1000,10 +1010,13 @@ def scan(root, exclude=(), focus=()) -> RepoScan:
         set_limits(s, names, s.here, list(focus))
     if s.focus:  # in a very big repository, the last ones will not be looked at
         files.sort(key=lambda p: p.relative_to(root).as_posix() not in s.focus)
+    known = CODE_EXT | BROKEN.keys()
     for p in files:
-        if p.suffix.lower() not in CODE_EXT or p.is_symlink():
+        if (ending := p.suffix.lower()) not in known or p.is_symlink():
             continue
         rel = p.relative_to(root).as_posix()
+        if ending not in CODE_EXT and not is_test_path(rel):  # .exs: all but the tests are scripts, such as migrations
+            continue
         if rel in s.off:
             if is_test_path(rel):  # it still shows what has been tested
                 s.absent_tests.append(rel)
@@ -1128,7 +1141,7 @@ def find_targets(s: RepoScan, limit: float = math.inf, until: float = math.inf, 
 
 # ----------------------------------------------------------------- how to run the tests
 
-JVM = (".java", ".kt", ".scala")
+JVM = (".java", ".kt", ".scala", ".groovy")
 # A file, the endings of the test files that go with it, and the command that runs them.
 TEST_TOOLS = (("go.mod", (".go",), "go test ./..."), ("Cargo.toml", (".rs",), "cargo test"),
               ("mvnw", JVM, "./mvnw test"), ("pom.xml", JVM, "mvn test"),
@@ -1139,13 +1152,16 @@ TEST_TOOLS = (("go.mod", (".go",), "go test ./..."), ("Cargo.toml", (".rs",), "c
               (".rspec", (".rb",), "bundle exec rspec"), ("Rakefile", (".rb",), "bundle exec rake test"))
 JS_TOOLS = {"package-lock.json": "npm test", "npm-shrinkwrap.json": "npm test", "pnpm-lock.yaml": "pnpm test",
             "yarn.lock": "yarn test", "bun.lock": "bun run test", "bun.lockb": "bun run test"}  # by the lock file
-JS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte"}
+JS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte", ".astro"}
 PY_TEST_RE = re.compile(r"^(test_.*|tests?|.*_test)\.py$", re.I)  # a test folder also has Python that is no test
-RUST_TEST = r"#\[([a-z_]+::)*test"  # they are in the source files
+RUST_TEST = r"#\[([a-z_]+::)*test"
+# What a test looks like in the languages that have them in the source files. `git grep -E` has to understand it, too.
+TESTS_INSIDE = {".rs": RUST_TEST, ".zig": r"^ *test .*\{", ".erl": r"^[a-z][A-Za-z0-9_]*_test_?\(\)"}
 # Files with these endings have their tests set up in the same way. Each other ending is a language of its own.
 LANGUAGES = {ending: name for name, endings in {
-    "JS": JS, "JVM": JVM, "C": {".c", ".cc", ".cpp", ".h", ".hpp"}, "Elixir": {".ex", ".exs"}, "Perl": {".pl", ".pm"},
-    "shell": {".sh", ".bash", ".zsh", ".ksh"}}.items() for ending in endings}
+    "JS": JS, "JVM": JVM, "C": {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}, "Objective-C": {".m", ".mm"},
+    "Clojure": {".clj", ".cljs", ".cljc"}, "Elixir": {".ex", ".exs"}, "Perl": {".pl", ".pm", ".t"},
+    "PowerShell": {".ps1", ".psm1"}, "shell": {".sh", ".bash", ".zsh", ".ksh", ".bats"}}.items() for ending in endings}
 
 
 def language(path: str) -> str:
@@ -1197,8 +1213,8 @@ def find_tests(s: RepoScan) -> tuple[str, str, str]:
         if found := test_commands(folder, files, tests, languages if above else None):
             here = [f"cd {os.path.relpath(folder, s.root)}"] if above else []
             return " && ".join([*here, *found]), "going by", "\n".join(found.values())
-        if not (some or above) and mentions(folder, RUST_TEST, "*.rs"):
-            some = "*.rs"
+        if not (some or above):
+            some = next((f"*{end}" for end, test in TESTS_INSIDE.items() if mentions(folder, test, f"*{end}")), "")
     return "", "laststand does not know how to run those in" if some else "", some
 
 
@@ -1335,11 +1351,13 @@ def _words(stem: str) -> list:
 
 def tested_names(paths: list) -> set:
     """What test files are about, going by their names: any run of words in `test_api_client.py`, and
-    `OrderServiceTest.java` without its ending."""
+    `OrderServiceTest.java` without its ending. All in one word, as the source file can be `ApiClient.vue`."""
     names = set()
-    for path in paths:
-        words = _words(re.sub(r"(?<=[a-z0-9])(Tests?|Spec)$", "", Path(path).stem))[:12]
-        names.update("_".join(words[a:b]) for a in range(len(words)) for b in range(a + 1, len(words) + 1))
+    for path in map(Path, paths):
+        if path.name.startswith("+"):  # a page of an app that is only for the tests. In SvelteKit all have one name
+            continue
+        words = _words(re.sub(r"^[Tt]est(?=[A-Z])|(?<=[a-z0-9])(Tests?|Spec)$", "", path.stem))[:12]
+        names.update("".join(words[a:b]) for a in range(len(words)) for b in range(a + 1, len(words) + 1))
     return names
 
 
@@ -1618,9 +1636,9 @@ def build_tasks(s: RepoScan, custom=(), custom_write=(), per_kind: int = 5, comm
 
     hot, everything = sorted(code, key=heat, reverse=True), {f.path: f.loc for f in s.files}
     tested = tested_names([f.path for f in s.tests] + s.absent_tests)
-    for f in hot:
+    for f in (f for f in hot if not NO_TESTS_RE.search(f.path)):
         if (past.half.get(job_id("tests", f.path)) == "kept"  # there are some, but not all that there should be
-                or not f.has_inline_tests and "_".join(_words(Path(f.path).stem)) not in tested):
+                or not f.has_inline_tests and "".join(_words(Path(f.path).stem.removesuffix(".svelte"))) not in tested):
             add("tests", f.path, {"path": f.path}, f.size / 4, sig(f), about={f.path: f.loc}, most=per_kind)
     for f in sorted((f for f in code if f.todos), key=lambda f: -f.todos):
         add("todo", f.path, {"path": f.path, "todos": f.todos}, f.size / 4,
@@ -3164,8 +3182,8 @@ KEPT = (*INSTALLED, "target", "build", "obj", ".gradle", ".venv", ".tox", ".nox"
 BROKEN = {**dict.fromkeys((".sh", ".bash", ".zsh", ".ksh", ".pl", ".pm"),
                           "exit 1 # laststand broke this file on purpose\n"),
           **dict.fromkeys((".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte",
-                           ".go", ".rs", ".java", ".kt", ".scala", ".rb", ".php", ".c", ".cc", ".cpp", ".h", ".hpp",
-                           ".cs", ".swift", ".dart", ".lua", ".ex", ".exs"),
+                           ".go", ".rs", ".java", ".kt", ".scala", ".rb", ".php", ".c", ".cc", ".cpp", ".cxx", ".h",
+                           ".hh", ".hpp", ".hxx", ".cs", ".swift", ".dart", ".lua", ".ex", ".exs"),
                           "<?php laststand broke this file on purpose ((\n")}
 # Files that commonly decide how the tests are run, or which program runs them.
 TEST_SETUP_RE = re.compile(
@@ -4444,7 +4462,7 @@ SETTINGS = {
     "focus": ("a list of patterns, as in a .gitignore", some_patterns),
     "after-run": ("a command (for none: false in a file, or '' if you type it)",
                   lambda value: value is not False and value != "" and a_line(value)),
-    "code": ('a list of file types, such as [".vue"]', some_endings),
+    "code": ('a list of file types, such as [".sql"]', some_endings),
 }
 ADD_UP = ("skip", "exclude", "code")  # what one place says does not replace what another one does
 # All others decide what you spend, and that is not for a repository to say. So does the price of a model.
@@ -4860,7 +4878,7 @@ EXAMPLE = """\
 #max-commits = 8
 
 # More types of files that are source code:
-#code = [".vue"]
+#code = [".gd"]
 
 # What follows only counts once whoever runs laststand has seen it, and has agreed.
 

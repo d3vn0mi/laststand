@@ -161,11 +161,11 @@ def test_your_settings_count_more_than_what_a_mode_comes_with(repo, decided):
 
 
 def test_what_is_off_limits_adds_up(repo, decided):
-    ours('[settings]\nexclude = ["a"]\nskip = ["ci"]\ncode = [".vue"]\n[mode.burn]\nexclude = ["b"]\nskip = ["deps"]\n')
+    ours('[settings]\nexclude = ["a"]\nskip = ["ci"]\ncode = [".sql"]\n[mode.burn]\nexclude = ["b"]\nskip = ["deps"]\n')
     theirs(repo, '[settings]\nexclude = ["c"]\nskip = ["docs"]\ncode = ["tf"]\n')
     args = decided("run", repo, "-b", "1M", "--exclude", "d")
     assert {p.text for p in args.exclude} == {"a", "b", "c", "d"}
-    assert set(args.skip) == {"ci", "deps", "docs"} and {".py", ".vue", ".tf"} <= set(args.code)
+    assert set(args.skip) == {"ci", "deps", "docs"} and {".py", ".sql", ".tf"} <= set(args.code)
 
 
 def test_which_jobs_you_ask_for_replaces_what_the_files_say(repo, decided):
@@ -922,14 +922,14 @@ def test_a_model_proposes_jobs_only_if_they_are_wanted(repo, monkeypatch, capsys
 # ----------------------------------------------------------------- more kinds of source files
 
 def test_other_file_types_can_count_as_source(repo, capsys, tmp_path):
-    write(repo, "src/Cart.vue", "<script>\n" + "let x = 1\n" * 30 + "// TODO: more\n</script>\n")
+    write(repo, "src/cart.sql", "SELECT 1;\n" * 30 + "-- TODO: more\n")
     sh(repo, "add", "-A")
     sh(repo, "commit", "-q", "-m", "more")
     assert laststand.main(["scan", str(repo)]) == 0
-    assert "Cart.vue" not in capsys.readouterr().out
-    theirs(repo, '[settings]\ncode = [".vue", "zig"]\n')
+    assert "cart.sql" not in capsys.readouterr().out
+    theirs(repo, '[settings]\ncode = [".sql", "gd"]\n')
     assert laststand.main(["scan", str(repo)]) == 0
-    assert "Write tests for src/Cart.vue" in capsys.readouterr().out
-    assert laststand.is_code("a.zig") and not laststand.is_code("a.nim")
+    assert "Write tests for src/cart.sql" in capsys.readouterr().out
+    assert laststand.is_code("a.gd") and not laststand.is_code("a.nim")
     assert laststand.main(["scan", str(repo), "--no-config"]) == 0
-    assert not laststand.is_code("a.zig")
+    assert not laststand.is_code("a.gd")

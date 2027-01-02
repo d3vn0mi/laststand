@@ -73,6 +73,7 @@ JS = {"src/a.js": "x\n", "src/a.test.js": "x\n"}
     ({"Cargo.toml": "x", "src/lib.rs": "x", "tests/api.rs": "x"}, "cargo test"),
     ({"Cargo.toml": "x", "src/lib.rs": "#[tokio::test]\nasync fn a() {}\n"}, "cargo test"),
     ({"pom.xml": "x", "src/test/java/ATest.java": "x"}, "mvn test"),
+    ({"pom.xml": "x", "src/main/java/A.java": "x", "src/test/groovy/ASpec.groovy": "x"}, "mvn test"),
     ({"build.gradle.kts": "x", "src/test/kotlin/ATest.kt": "x"}, "gradle test"),
     ({"shop.sln": "x", "Shop.Tests/OrderTests.cs": "x"}, "dotnet test"),
     ({"composer.json": script("phpunit"), "phpunit.xml": "x", "tests/ATest.php": "x"}, "composer test"),
@@ -106,6 +107,8 @@ def test_a_wrapper_in_the_repository_comes_first(tmp_path, files, wrapper):
     {"Cargo.toml": "x", "src/lib.rs": "fn main() {}\n"}, {"go.mod": "x", "a.go": "x"},
     {"pyproject.toml": "x", "shop/__init__.py": "", "tests/__init__.py": "", "tests/conftest.py": "x"},
     {"a.c": "x", "test/gen_data.py": "x"}, {"a.py": "x", "vendor/other/tests/test_a.py": PY},
+    {"mix.exs": "x", "lib/a.ex": "x"}, {"build.zig": "x", "src/a.zig": "// test {\n"},
+    {"src/a.erl": "run() ->\n    a_test().\n"},
 ])
 def test_a_repository_without_tests_has_no_command_and_no_problem(tmp_path, files):
     """`cargo test` and `go test` would pass there, and nothing would have been tested."""
@@ -123,6 +126,10 @@ def test_a_repository_without_tests_has_no_command_and_no_problem(tmp_path, file
     *(({f"{folder}/test_a.py": CASE}, f"{folder}/test_a.py") for folder in ("my tests", "-x", "a;b", "$(x)", "a&b")),
     ({"crates/a/Cargo.toml": "x", "crates/a/src/lib.rs": "#[test]\nfn a() {}\n"}, "*.rs"),
     ({"a.mjs": "x", "a.test.mjs": "x"}, "a.test.mjs"),
+    ({"mix.exs": "x", "lib/a.ex": "x", "test/a_test.exs": "x"}, "test/a_test.exs"),
+    ({"lib/A.pm": "x", "t/a.t": "x"}, "t/a.t"), ({"bin/a.sh": "x", "test/a.bats": "x"}, "test/a.bats"),
+    ({"build.zig": "x", "src/a.zig": 'const a = 1;\n\ntest "a" {\n}\n'}, "*.zig"),
+    ({"rebar.config": "x", "src/a.erl": "a() ->\n    ok.\n\na_test() ->\n    ok = a().\n"}, "*.erl"),
 ])
 def test_tests_that_nobody_knows_how_to_run_are_a_problem(tmp_path, files, such):
     assert find(make(tmp_path / "repo", files)) == ("", "laststand does not know how to run those in", such)

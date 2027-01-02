@@ -8,6 +8,27 @@ settled.
 
 ## [Unreleased]
 
+laststand now sees the source files of many more languages.
+
+### Added
+
+- 35 more types of files count as source, without any setting: Vue, Svelte, Astro, Objective-C, MATLAB, F#, Groovy,
+  Clojure, Perl, R, Julia, Elixir, Erlang, Gleam, Haskell, OCaml, Zig, Solidity, PowerShell, scripts for bash, zsh and
+  ksh, and all endings of JavaScript, TypeScript and C++. Projects in these languages got next to no jobs before.
+  [Languages](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#languages) says in which of them
+  laststand finds the command for your tests, and in which ones work can be *verified*.
+
+### Changed
+
+- If all tests of a repository are in one of these languages, a run with `--yes` now needs `--test` or `--no-test`.
+  laststand did not see such tests before, and went without.
+- Fewer files get a job to write tests that they have already. Names can be spelled in another way now, as in
+  `UserAgent.vue` and `user-agent.spec.ts`. `TestCart.java`, `Cart.Tests.ps1`, `cart.test-d.ts`, `cart.t` and
+  `cart.bats` are known as tests, and so are the folders `t` and `tst`, and the tests inside of Zig and Erlang files.
+- No job writes tests for files that only set up tools or declare types, such as `vite.config.ts`, `setup.py` at the top
+  or `types.d.ts`.
+- `renv/` is skipped, as `venv/` is. It has a large script in it that belongs to the tool and not to your project.
+
 ## [0.6.1] - 2027-01-02
 
 laststand now notices when a job ends by itself before all is done.
