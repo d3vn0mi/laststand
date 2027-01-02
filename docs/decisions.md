@@ -304,9 +304,10 @@ patch. Most of the fixes that went into that project in the end came out of it, 
 run in burn mode can go on until the usage limit, and that stops all jobs which are at work. What they have done by
 then is paid for.
 
-Only what would be called verified lands: the tests pass with it, and fail once it is broken. Where no test looks, half
-a change would go unnoticed. So that stays a patch, and so does all that was stopped by the deadline or by Ctrl-C, when
-nobody waits for the tests any more.
+Only what the tests vouch for lands: they pass with it, and fail once it is broken. If work is done, it is enough that
+they look at a part of it. Here they have to look at every file, because any of them can be half done, and where no test
+looks nobody would notice. That takes one more run of the tests for each. All else stays a patch, and so does what was
+stopped by the deadline or by Ctrl-C, when nobody waits for the tests any more.
 
 It has a verdict of its own. A note next to *verified* would have been less work, and no program would have to learn a
 new word. But people and programs go by that one word when they decide how closely to look. It says that a job is done,

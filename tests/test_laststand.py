@@ -341,10 +341,10 @@ def write_hist(path, rows):
     path.write_text("\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows) + "\n")
 
 
-def needed(*times, kind="tests", model="opus", size=1000, ok=True):
+def needed(*times, kind="tests", model="opus", size=1000, ok=True, **more):
     """Lines of the history: jobs that have needed so many times of what is thought of such a job today."""
     thought = laststand.base_tokens(Task("t", kind, "t", "p", target_tokens=size))
-    return [dict(kind=kind, model=model, size=size, tokens=round(x * thought), usd=0.0, ok=ok) for x in times]
+    return [dict(kind=kind, model=model, size=size, tokens=round(x * thought), usd=0.0, ok=ok, **more) for x in times]
 
 
 def learned(tmp_path, *rows):
@@ -373,8 +373,24 @@ def test_a_kind_or_a_model_that_is_new_starts_with_what_the_others_have_shown(tm
 
 
 def test_a_failed_job_counts_if_it_had_passed_its_estimate(tmp_path):
-    assert learned(tmp_path, *needed(0.2, 0.2, 0.2, ok=False)).ratio("tests") == 1.0  # failed early: that says nothing
-    assert learned(tmp_path, *needed(3, 3, 3, ok=False)).ratio("tests") == pytest.approx(3, abs=0.001)
+    early, late = needed(*[0.2] * 3, ok=False, over=False), needed(3, 3, 3, ok=False, over=True)
+    assert learned(tmp_path, *early).ratio("tests") == 1.0  # that says nothing about what it would have needed
+    assert learned(tmp_path, *late).ratio("tests") == pytest.approx(3, abs=0.001)
+
+
+@pytest.mark.parametrize("used, ok, known", [(0.2, False, False), (0.6, False, True), (0.6, True, True)])
+def test_an_estimate_that_is_too_low_does_not_stay_so(repo, calib, monkeypatch, used, ok, known):
+    """Jobs that find nothing are quick. Those after them are cut off early, and would be for ever if that did not count
+    because other such jobs need more by far."""
+    task = Task("t", "bughunt", "t", "p", write=True, target_tokens=1000, file="src/beta.py")
+    for row in needed(*[0.3] * 3, kind="bughunt"):
+        calib.record(**row)
+    used = round(used * laststand.base_tokens(task))
+    monkeypatch.setattr(laststand, "run_claude", lambda *a, **k: Result(ok, used, 0.1, "t", error="stopped at its cap"))
+    execute(scan(repo), [task], parse_budget("2M"), calib, "", ["opus"], **QUIET)
+    last = calib.rows[-1]
+    assert (last["tokens"], last["ok"], last["over"]) == (used, ok, known)
+    assert calib.ratio("bughunt", "opus") == pytest.approx(0.45 if known else 0.3, abs=0.001)
 
 
 def test_lines_of_an_older_version_tell_prices_and_speeds_but_no_sizes(tmp_path):
@@ -385,14 +401,32 @@ def test_lines_of_an_older_version_tell_prices_and_speeds_but_no_sizes(tmp_path)
     assert c.usd_per_token("haiku") == pytest.approx(2e-6) and c.seconds("haiku", 1800) == pytest.approx(1)
 
 
-def test_other_numbers_in_a_settings_file_hold_at_once(tmp_path, monkeypatch):
-    """Whoever corrects `tokens` of a job after having seen what it needs does not have that corrected once more."""
-    [row] = needed(3, size=2000)
-    c = learned(tmp_path, *[row] * 9)
+@pytest.mark.parametrize("tokens, per_token", [(120_000, 0), (60_000, 9.5), (21_000, 30)])
+def test_other_numbers_in_a_settings_file_hold_at_once(tmp_path, monkeypatch, tokens, per_token):
+    """Whoever corrects them after having seen what such jobs need does not have that corrected once more. From then on,
+    only jobs with these numbers say how good they are."""
+    c = learned(tmp_path, *needed(*[3] * 9, size=2000))
     t = Task("t", "tests", "t", "p", target_tokens=2000)
-    assert laststand.estimate_tokens(t, c, "opus") == pytest.approx(row["tokens"], rel=0.001)
-    monkeypatch.setitem(laststand.KINDS, "tests", replace(laststand.KINDS["tests"], tokens=row["tokens"], per_token=0))
-    assert c.ratio("tests", "opus") == 1.0 and laststand.estimate_tokens(t, c, "opus") == row["tokens"]
+    assert laststand.estimate_tokens(t, c, "opus") == pytest.approx(3 * laststand.base_tokens(t), rel=0.001)
+    monkeypatch.setitem(laststand.KINDS, "tests", replace(laststand.KINDS["tests"], tokens=tokens, per_token=per_token))
+    assert laststand.estimate_tokens(t, c, "opus") == tokens + 2000 * per_token
+    for row in needed(2, 2, 2, size=2000):
+        c.record(**row | laststand.about(t))
+    assert Calibration(c.path).ratio("tests", "opus") == pytest.approx(2, abs=0.001)
+    monkeypatch.undo()
+    assert c.ratio("tests", "opus") == pytest.approx(3, abs=0.001)
+
+
+def test_kinds_of_the_same_name_in_two_repositories_have_nothing_in_common(tmp_path, monkeypatch):
+    """Each settings file has the numbers that are right there."""
+    def here(tokens):
+        monkeypatch.setitem(laststand.KINDS, "port", laststand.make_kind("x", "port", dict(prompt="p", tokens=tokens)))
+        return Task("t", "port", "t", "p", target_tokens=1000)
+    task = here(20_000)
+    c = learned(tmp_path, *[row | laststand.about(task) for row in needed(2, 2, 2, kind="port")])
+    assert c.ratio("port", "opus") == pytest.approx(2, abs=0.001)
+    here(90_000)
+    assert c.ratio("port", "opus") == c.ratio("tests") == 1.0
 
 
 def test_calibration_usd_per_token(tmp_path):
@@ -427,11 +461,12 @@ def test_calibration_tolerates_non_object_json_lines(tmp_path):
 
 @pytest.mark.parametrize("row", [
     dict(size=float("inf")), dict(size="1000"), dict(size=None), dict(size=-10**9), dict(size=[1]), dict(size=True),
-    dict(kind="gone"), dict(kind=["tests"]), dict(kind=None), dict(tokens="many"), dict(tokens=None), dict(guess=0),
-    dict(guess=-5), dict(guess="40k"), dict(size=None, guess=float("nan")),
+    dict(kind="gone"), dict(kind=["tests"]), dict(kind=None), dict(tokens="many"), dict(tokens=None),
+    dict(size=None, guess=0), dict(guess=-5), dict(size=None, guess="40k"), dict(size=None, guess=float("nan")),
+    dict(numbers="some"),
 ])
 def test_a_line_of_the_history_that_makes_no_sense_does_not_count(tmp_path, row):
-    c = learned(tmp_path, *[needed(1)[0] | row] * 9)
+    c = learned(tmp_path, *[needed(3)[0] | row] * 9)
     assert c.ratio("tests", "opus") == c.ratio("docs") == 1.0
 
 
@@ -678,7 +713,7 @@ def test_the_history_keeps_the_size_of_what_a_job_was_about(repo, calib, monkeyp
     execute(s, tasks, parse_budget("5M"), calib, "", ["opus"], **QUIET)
     rows = Calibration(path=calib.path).rows
     assert len(rows) >= 2 and all(r["size"] == sizes[r["kind"]] for r in rows)
-    assert {*rows[0]} == {"ts", "kind", "model", "size", "tokens", "usd", "ok", "seconds"}
+    assert {*rows[0]} == {"ts", "kind", "model", "size", "tokens", "usd", "ok", "over", "seconds"}
 
 
 def test_the_history_keeps_what_a_model_has_guessed(repo, calib, monkeypatch):

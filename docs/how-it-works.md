@@ -62,8 +62,8 @@ targets. Each finding turns into a job:
 | `custom` | your choice | `--task` or `--write-task` | 80 | 10,000 | 1.0 |
 
 The costs go by 52 real jobs in four repositories, on 2026-12-29 and 2026-12-30, most of them with Haiku 5.5. None of
-them had used twice as much when it ended, or was cut off at the cap that it had then. They are only the starting point:
-see [Learning](#learning).
+them has used twice as much. But four were cut off at their caps, and nobody knows what those would have needed. They
+are only the starting point: see [Learning](#learning).
 
 [Settings](settings.md) can put files off limits, leave out kinds of jobs, and add file types that count as source.
 They can also change the numbers in this table, and describe [kinds of your own](jobs.md).
@@ -84,11 +84,12 @@ A run does not buy what an earlier one has already done. A job is not offered ag
 
 The second rule also goes for work that you have thrown away, since it would probably come out the same. Jobs that have
 failed or were parked are offered again, and so is everything that you ask for with `--task` or `--write-task`. A job
-that is [not finished](#tested) is offered again once you have taken over what it has done, or have thrown it away. What
-`--smart` proposes is not compared with earlier runs either. The review of recent commits only covers those that have
-arrived since the last one, up to ten, and not those of the run itself, which has reviewed them. It leaves out folders
-that [another login](settings.md#several-logins) is there for. If their diff has more than 200,000 characters, it only
-gets the beginning, with the newest commits, and is asked to say what it has seen. A file with a new name is a new file.
+that is [not finished](#tested) is offered again once you have taken over what it has done, or have thrown it away. So a
+`tests` job can come back although some of its tests are there by then. What `--smart` proposes is not compared with
+earlier runs either. The review of recent commits only covers those that have arrived since the last one, up to ten, and
+not those of the run itself, which has reviewed them. It leaves out folders that
+[another login](settings.md#several-logins) is there for. If their diff has more than 200,000 characters, it only gets
+the beginning, with the newest commits, and is asked to say what it has seen. A file with a new name is a new file.
 
 A job of [your own kinds](jobs.md) looks at the file that its line names. If it names none, the job is done for good,
 until the line says something else. One without a line is about the whole repository.
@@ -286,13 +287,17 @@ Other jobs go on meanwhile, but none on the same file. With a deadline, an editi
 for its tests as well.
 
 **Work that is not finished is tested as well.** A job can be stopped at its cap or by your usage limit, and what it
-has done by then is paid for. If it would count as *verified* (see below), it lands as *unfinished*. The status says
-what has stopped the job, and the title of the commit ends with `(unfinished)`. See whether it makes sense without the
-rest, because your tests only notice what they check. Each editing job is told that it can be stopped at any time: it
-should begin with what matters most, and finish each change before the next one.
+has done by then is paid for. It lands as *unfinished* if your tests pass with it, and look at every file that it has
+changed: laststand breaks one after the other, and they must fail each time. Tests that the job has written only have to
+show this if there is nothing else. The status says what has stopped the job, and the title of the commit ends with
+`(unfinished)`. See whether it makes sense without the rest, because your tests only notice what they check. Each
+editing job is told that it can be stopped at any time: it should begin with what matters most, and finish each change
+before the next one.
 
 Without that proof, work that is not finished does not land. It is kept as a patch, and the status says what the tests
-have found. After the deadline or Ctrl-C they do not run any more, so then it is always a patch.
+have found. That is also so if it has deleted a file, or has changed one that laststand cannot break, such as a README.
+And it is so if there are more than five files, as each of them takes as long as all your tests. After the deadline or
+Ctrl-C they do not run any more: what they have not looked at by then stays a patch.
 
 After two failures in a row laststand also runs the tests without any new work. If they fail then too, it is not the
 jobs' fault. Maybe a server is down that they need. No other editing job starts then, because its work could not land.
@@ -438,14 +443,17 @@ relative one would lead to a file of the repository, and that could send the cod
 ## Learning
 
 Each real job adds a line to `~/.laststand/history.jsonl` (`LASTSTAND_HOME` moves it): its kind, its model, the size of
-what it was about, the real tokens, dollars and seconds. No names, paths or prompts are kept. The next plan uses it for:
+what it was about (or what a model has guessed that it needs), the real tokens, dollars and seconds, and whether it has
+ended well and was over its estimate. If a settings file has numbers of its own for this kind, they are kept as well. No
+names, paths or prompts are. The next plan uses it for:
 
 - **Size.** How many times what the [numbers of its kind](#jobs) say a job has really needed: the median of
   those of the same kind and model. It starts as if two had needed what such jobs with other models say, and
   that in turn with what all other kinds say. So a single job that is out of the ordinary changes nothing, and what
   holds on your machine is known after three. It stays between a quarter and four times the starting point. A failed job
-  counts only if it had already used more than its estimate. Lines that 0.5 or an older version has written do not count
-  here, because they do not have that size.
+  counts only if it had already used more than its estimate. If a settings file has other numbers for a kind by now, or
+  if another repository has, the jobs from before that do not count here. Nor do lines that 0.5 or an older version has
+  written: they do not have that size.
 - **Price.** The median dollars per token for each model. Before the first job it comes from list prices of
   2026-12-27.
 - **Time.** The median tokens per second for each model, or for all if there is no job with that one yet. Before the

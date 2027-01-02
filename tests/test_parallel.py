@@ -131,6 +131,8 @@ def tests_for(*files):
     ("tests/check.sh", "{}.ts", False),  # three jobs have each added a `test` of their own to package.json here
     ("web/x.test.js", "{}.tsx", True),  # the same tools run both
     ("src/OrderTest.java", "{}.kt", True),
+    ("tests/test_x.cpp", "{}.h", True),
+    ("", "a.cpp b.hpp c.h d.c", False),  # one CMakeLists.txt for all of them
     ("src/lib.rs", "{}.rs", True),  # they are in the source there
 ])
 def test_the_first_tests_in_a_language_are_the_work_of_one_job(repo, calib, monkeypatch, there, about, known):
@@ -142,8 +144,17 @@ def test_the_first_tests_in_a_language_are_the_work_of_one_job(repo, calib, monk
     sh(repo, "commit", "-q", "-m", "other tests")
     team = Team(monkeypatch, 3, lambda folder, prompt, live: write(folder, f"tests/{prompt}"), pause=0.2,
                 start=1 if known else 2)
-    run(repo, calib, tests_for(*map(about.format, "abcd")), 3)
+    run(repo, calib, tests_for(*(about.split() if " " in about else map(about.format, "abcd"))), 3)
     assert len(team.together[1]) == (2 if known else 1) and team.peak == 3
+
+
+@pytest.mark.parametrize("endings", [
+    ".js .jsx .ts .tsx .mjs .cjs .mts .cts .vue .svelte", ".java .kt .scala", ".c .cc .cpp .h .hpp", ".ex .exs",
+])
+def test_all_of_these_are_one_language(endings):
+    [name] = {laststand.language(f"src/x{ending}") for ending in endings.split()}
+    others = laststand.CODE_EXT - {*endings.split()}
+    assert name not in {laststand.language(f"src/x{ending}") for ending in others}
 
 
 def test_all_other_jobs_go_on_while_the_first_tests_are_written(repo, calib, monkeypatch):

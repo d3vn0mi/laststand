@@ -1242,6 +1242,43 @@ def test_unfinished_work_that_nobody_can_vouch_for_stays_a_patch(tested, calib, 
     assert any(line.startswith("  [1] failed: stopped at its cost cap. Now the tests, with its work") for line in said)
 
 
+@pytest.mark.parametrize("files, told", [
+    ("src/a.py src/b.py tests/test_a.py", ""),
+    ("src/a.py lib/b.py", "they do not look at lib/b.py"),
+    ("lib/a.py src/b.py", "they do not look at lib/a.py"),
+    ("src/a.py notes.md", "laststand cannot tell whether they look at notes.md"),
+    ("src/a.py src/old.py", "laststand cannot tell whether they look at src/old.py"),  # the job has deleted that one
+    ("src/a.py src/new/__init__.py", ""),  # that one is empty
+    ("tests/test_a.py tests/__init__.py", "they do not look at tests/test_a.py"),
+    ("src/a.py src/b.py src/c.py src/d.py src/e.py", ""),
+    ("src/a.py src/b.py src/c.py src/d.py src/e.py src/f.py src/g.py",
+     "laststand cannot tell whether they look at src/f.py, src/g.py"),  # each takes the time of all the tests
+])
+@pytest.mark.parametrize("done", [False, True])
+def test_the_tests_have_to_look_at_each_file_of_unfinished_work(tested, calib, monkeypatch, files, told, done):
+    """It can be half done in only one of them. If somebody has said that it is done, a part of it is enough."""
+    write(tested, "src/old.py", "x = 0\n")
+    sh(tested, "add", "-A")
+    sh(tested, "commit", "-q", "-m", "an old one")
+
+    def job(folder, prompt, live):
+        for name in files.split():
+            if (folder / name).exists():
+                (folder / name).unlink()
+            else:
+                write(folder, name, "x = 1\n" * ("__init__" not in name))
+        return Result(done, 5000, 0.02, "", error="stopped at its cost cap" * (not done))
+    Team(monkeypatch, work=job)
+    r = run(tested, calib, edits("src/a.py"))
+    [job] = r["jobs"]
+    assert job["verdict"] == (("verified" if "src" in files else "unverified") if done else
+                              "failed" if told else "unfinished")
+    if told and not done:
+        assert job["status"].startswith("failed: stopped at its cost cap. The tests pass with what it has done, but "
+                                        f"{told} (")
+        assert all(name in patch_of(r, job) for name in files.split())
+
+
 @pytest.mark.parametrize("text, lands", [("x = 1\n", True), ("def (\n", False)])
 def test_other_work_builds_on_what_is_unfinished_only_if_it_has_landed(tested, calib, monkeypatch, text, lands):
     half, whole = stopped(text=text), lambda folder, prompt, live: write(folder, "src/whole.py", "x = 1\n")
@@ -1544,6 +1581,21 @@ def test_both_runs_of_the_tests_count(tested, calib, monkeypatch, trials):
     team = Team(monkeypatch, 1, lambda folder, prompt, live: write(folder, f"src/{prompt[-1]}.py", "x = 1\n"), 0.1)
     r = run(tested, calib, edits(*"abc"), 4, deadline=time.time() + session_time(calib) + 2500)
     assert team.peak == 1 and set(verdicts(r).values()) == {"verified"} and len(r["jobs"]) == 3
+
+
+@pytest.mark.parametrize("first, second", [(1000.0, 10.0), (10.0, 1000.0)])
+def test_the_longest_look_at_unfinished_work_counts(tested, calib, monkeypatch, trials, first, second):
+    """Each of its files has one of its own: here, these are the fourth and the fifth run of the tests. The next job
+    would have had the time before that, but not for both at once."""
+    trials.takes = {1: 150.0, 2: 150.0, 3: 10.0, 4: first, 5: second}.__getitem__
+
+    def job(folder, prompt, live):
+        write(folder, "src/a.py", "x = 1\n")
+        write(folder, "src/b.py", "x = 1\n")
+        return Result(False, 5000, 0.02, error="stopped at its cost cap")
+    Team(monkeypatch, 1, job)
+    r = run(tested, calib, edits("src/a.py", "src/b.py"), deadline=time.time() + session_time(calib) + 500)
+    assert verdicts(r) == {"edit 1": "unfinished"} and r["stop"] == "deadline reached" and len(trials) == 5
 
 
 def test_without_time_for_the_tests_only_jobs_that_read_start(tested, calib, monkeypatch, trials):

@@ -99,6 +99,7 @@ def test_nor_is_what_a_run_thinks_after_its_first_jobs(tmp_path, run, workers):
         if len(at_work) == workers:  # it starts when the first of them ends
             now, _, row = heapq.heappop(at_work)
             calib.rows.append(row)
-        assert tokens < 2 * laststand.estimate_tokens(task, calib, model), (n, task.kind)
-        row = dict(kind=task.kind, model=model, size=task.target_tokens, tokens=tokens, ok=ok)
+        thought = laststand.estimate_tokens(task, calib, model)
+        assert tokens < 2 * thought, (n, task.kind)
+        row = dict(kind=task.kind, model=model, size=task.target_tokens, tokens=tokens, ok=ok, over=tokens > thought)
         heapq.heappush(at_work, (now + seconds, n, row))

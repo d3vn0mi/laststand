@@ -659,6 +659,50 @@ def test_unfinished_tests_wait_too_although_they_are_in_a_file_of_their_own(shop
     assert job["id"] in offered(shop)[0]
 
 
+@pytest.mark.parametrize("about, name, text", [
+    ("src/a.py", "tests/test_a.py", "def test_f0():\n    pass\n"),
+    ("src/d.rs", "src/d.rs", "fn f() {}\n" * 30 + "#[cfg(test)]\nmod tests {}\n"),
+])
+@pytest.mark.parametrize("then", ["wait", "merge", "squash", "throw away"])
+def test_unfinished_tests_are_offered_again_although_the_file_has_some_now(shop, calib, monkeypatch, then, about, name,
+                                                                           text):
+    """Until such a job has ended well. After that, a file that has tests needs none, as always."""
+    write(shop, "src/d.rs", "fn f() {}\n" * 30)
+    commit(shop)
+
+    def job(folder, prompt, live):
+        write(folder, name, text)
+        return Result(False, 5000, 0.02, error="stopped at its cost cap")
+    [task] = [t for t in offered(shop)[0].values() if (t.kind, t.file) == ("tests", about)]
+    r = judged(shop, calib, monkeypatch, Trial(), [task], work=job)
+    decide(shop, r, then)
+    jobs, why = offered(shop)
+    assert (task.id in jobs) == (then != "wait") and (task.id in why) == (then == "wait")
+    if then in ("merge", "squash"):
+        assert [j["verdict"] for j in judged(shop, calib, monkeypatch, Trial(), [task], work=lambda *_: None)["jobs"]
+                ] == ["unchanged"]
+    elif then == "throw away":  # the user writes some themselves
+        write(shop, name, f"{text}\n")
+        commit(shop)
+    assert task.id not in offered(shop)[0]
+
+
+@pytest.mark.parametrize("first", ["verified", "unfinished"])
+def test_what_waits_for_the_user_goes_on_waiting_if_a_later_run_has_not_finished_it(shop, calib, monkeypatch, first):
+    """As after --again. There are two branches with tests for that file, and the user has only decided about one."""
+    [task] = [t for t in offered(shop)[0].values() if (t.kind, t.file) == ("tests", "src/a.py")]
+
+    def once(ok):
+        def job(folder, prompt, live):
+            write(folder, "tests/test_all.py", f"# {ok}\n")
+            return Result(ok, 5000, 0.02, error="stopped at its cost cap")
+        return judged(shop, calib, monkeypatch, Trial(), [task], work=job)
+    r = once(first == "verified")
+    assert [j["verdict"] for j in r["jobs"]] == [first]
+    decide(shop, once(False), "throw away")
+    assert offered(shop)[1][task.id] == f"waits for your review on {r['branch']}"
+
+
 def test_a_job_that_was_done_before_is_offered_again_if_the_last_run_has_not_finished_it(shop, calib, monkeypatch):
     """As after --again: all three were done, and little has changed since."""
     done = {j["id"] for j in do(shop, calib, monkeypatch, "todo", work=lambda *_: None)["jobs"]}

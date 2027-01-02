@@ -1139,13 +1139,15 @@ JS_TOOLS = {"package-lock.json": "npm test", "npm-shrinkwrap.json": "npm test", 
 JS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte"}
 PY_TEST_RE = re.compile(r"^(test_.*|tests?|.*_test)\.py$", re.I)  # a test folder also has Python that is no test
 RUST_TEST = r"#\[([a-z_]+::)*test"  # they are in the source files
+# Files with these endings have their tests set up in the same way. Each other ending is a language of its own.
+LANGUAGES = (dict.fromkeys(JS, "JS") | dict.fromkeys(JVM, "JVM")
+             | dict.fromkeys((".c", ".cc", ".cpp", ".h", ".hpp"), "C") | dict.fromkeys((".ex", ".exs"), "Elixir"))
 
 
 def language(path: str) -> str:
-    """Which files have their tests set up in the same way, going by the ending. JavaScript and TypeScript are one
-    language here, and so are all those of the JVM."""
+    """Which files have their tests set up in the same way, going by the ending."""
     ending = Path(path).suffix.lower()
-    return "JS" if ending in JS else "JVM" if ending in JVM else ending
+    return LANGUAGES.get(ending, ending)
 
 
 def folders_above(root: Path) -> list:
@@ -1414,6 +1416,7 @@ class Past:
         """With `again`, all jobs are offered. But how they went still counts."""
         self.s, self.here = s, ""
         self.done: dict = {}  # id of a job -> the last run that has done it, and what has become of its work
+        self.half: dict = {}  # id of a job that was not finished -> what the user has done with the part that there was
         self.waiting: dict = {}  # file -> the branch that has changed it, and that nobody has taken over yet
         self.landed: set = set()  # (file, blob) of all that jobs have committed
         self.fared: list = []  # (kind, model, whether it was worth it) of the jobs that say something about others
@@ -1474,8 +1477,9 @@ class Past:
             if r["folder"] == self.here:
                 if j["verdict"] in DONE or fate == "unfinished":  # its branch still waits for the user
                     self.done[j["id"]] = r, fate
-                elif j["verdict"] == "unfinished":  # they have decided what to do with the part that there was
-                    self.done.pop(j["id"], None)
+                    self.half.pop(j["id"], None)
+                elif j["verdict"] == "unfinished":
+                    self.half[j["id"]] = fate
             self.note(j["kind"], j["model"], fate)
 
     def note(self, kind: str, model: str, fate: str) -> None:
@@ -1507,7 +1511,7 @@ class Past:
             run, fate = self.done[tid]
             if fate in DELIVERED:  # nobody has decided yet
                 return f"waits for your review on {run['branch']}"
-            if self.little(run, about):
+            if tid not in self.half and self.little(run, about):
                 return f"done on {run['day']}, and little has changed since"
         branch = self.waiting.get(self.here + file)
         return f"{branch} has changed the same file, and waits for your review" if branch else ""
@@ -1601,8 +1605,10 @@ def build_tasks(s: RepoScan, custom=(), custom_write=(), per_kind: int = 5, comm
 
     hot, everything = sorted(code, key=heat, reverse=True), {f.path: f.loc for f in s.files}
     tested = tested_names([f.path for f in s.tests] + s.absent_tests)
-    for f in (f for f in hot if not f.has_inline_tests and "_".join(_words(Path(f.path).stem)) not in tested):
-        add("tests", f.path, {"path": f.path}, f.size / 4, sig(f), about={f.path: f.loc}, most=per_kind)
+    for f in hot:
+        if (past.half.get(job_id("tests", f.path)) == "kept"  # there are some, but not all that there should be
+                or not f.has_inline_tests and "_".join(_words(Path(f.path).stem)) not in tested):
+            add("tests", f.path, {"path": f.path}, f.size / 4, sig(f), about={f.path: f.loc}, most=per_kind)
     for f in sorted((f for f in code if f.todos), key=lambda f: -f.todos):
         add("todo", f.path, {"path": f.path, "todos": f.todos}, f.size / 4,
             0.6 + min(1.0, f.todos / 5), about={f.path: f.loc}, most=per_kind)
@@ -1685,15 +1691,29 @@ def _num(x) -> float:
 
 def about(t: Task) -> dict:
     """What the history keeps to tell the size of a job by: that of its subject, or what a model has guessed."""
-    return dict(kind=t.kind, **(dict(guess=t.est_override) if t.est_override else dict(size=t.target_tokens)))
+    if t.est_override:
+        return dict(kind=t.kind, guess=t.est_override)
+    return dict(kind=t.kind, size=t.target_tokens, **numbers(t.kind))
+
+
+def numbers(kind: str) -> dict:
+    """Those of a settings file for this kind of job. Another repository can have others under the same name. Ours do
+    not say anything: if a later version has better ones, they hold for what is in the history as well."""
+    k, ours = KINDS[kind], BUILT_IN["job"].get(kind, {})
+    found = [k.tokens, k.per_token]
+    return {} if found == [ours.get("tokens"), ours.get("per-token")] else dict(numbers=found)
 
 
 def expected(row: dict) -> float:
     """How many tokens a job of the history would be thought to need today, before anything is learned: what a session
-    takes in any case, and so much for each token of its subject. 0: nobody can say. The lines of 0.5 and before only
-    have what that version has thought, and its numbers were others."""
-    k, size = KINDS.get(str(row.get("kind"))), row.get("size")
-    return _num(row.get("guess")) or (k.tokens + k.per_token * size if k and _num(size) == size else 0.0)
+    takes in any case, and so much for each token of its subject. 0: nobody can say, as its kind had other numbers. The
+    lines of 0.5 and before only have what that version has thought."""
+    kind, size = str(row.get("kind")), row.get("size")
+    if guess := _num(row.get("guess")):
+        return guess
+    if kind not in KINDS or _num(size) != size or row.get("numbers") != numbers(kind).get("numbers"):
+        return 0.0
+    return KINDS[kind].tokens + KINDS[kind].per_token * size
 
 
 class Calibration:
@@ -1719,9 +1739,9 @@ class Calibration:
         """How many times what is expected of it a job really needs: the median of those of this kind with this model.
         It starts as if two had needed what those with other models say, and that in turn with what the other kinds
         say. So a single one that is out of the ordinary changes nothing, and what holds here is known after three.
-        A failed job counts if it had passed its estimate: that was too low, whatever else went wrong."""
+        A failed job counts if it was over its estimate: that was too low, whatever else went wrong."""
         seen = [(_num(r.get("tokens")) / est, r.get("kind"), r.get("model")) for r in self.rows
-                if (est := expected(r)) > 0 and _num(r.get("tokens")) > (0 if r.get("ok") else est)]
+                if (r.get("ok") or r.get("over")) and _num(r.get("tokens")) > 0 and (est := expected(r)) > 0]
         ratio = 1.0
         for xs in ([x for x, k, _ in seen if k != kind], [x for x, k, m in seen if k == kind and m != model],
                    [x for x, k, m in seen if (k, m) == (kind, model)]):
@@ -3732,7 +3752,7 @@ class Run:
             self.settle(job, status, "failed" if not res.ok else "unverified" if task.write else "report")
         if res.known and res.tokens > 0 and not self.mock:
             self.calib.record(ts=self.stamp, **about(task), model=job.opt.model, tokens=res.tokens, usd=res.usd,
-                              ok=res.ok, seconds=round(res.seconds, 1))
+                              ok=res.ok, over=res.tokens > job.opt.tokens, seconds=round(res.seconds, 1))
 
     def land(self) -> None:
         """Put what the next job has made on top of all that has landed before, and have it tested. So the tests see
@@ -3881,23 +3901,35 @@ class Run:
     def doubt(self, job: Job, trial: Trial) -> str:
         """The tests pass with what a job has made. Why that may say little about it, or "". The job may have taken
         something out of the tests, or changed how they are run. Or they do not look at it at all: then they still pass
-        once it is broken."""
-        changes = git(self.root, "diff-tree", "-r", "--no-renames", "--numstat", "-z", self.tip, job.commit,
-                      check=True).split("\0")
-        changed = [(path, gone != "0") for _, gone, path in (change.split("\t", 2) for change in changes if change)]
-        if judges := [path for path, gone in changed if gone and is_test_path(path) or self.decides(path)]:
+        once it is broken. A part of it is enough, unless its session was stopped. Then any file can be half done."""
+        said = git(self.root, "diff-tree", "-r", "--no-renames", "--numstat", "-z", self.tip, job.commit, check=True)
+        changes = [change.split("\t", 2) for change in said.split("\0") if change]
+        if judges := [path for _, gone, path in changes if gone != "0" and is_test_path(path) or self.decides(path)]:
             return f", but look at its changes to {some(judges)}: they decide what the tests say"
-        code = [path for path, _ in changed if can_break(path)]
+        changed = [path for *_, path in changes]
+        code = [path for path in changed if can_break(path)]
         code = [path for path in code if not is_test_path(path)] or code
-        if (broken := self.bench.there(code)) and not self.ended():
+        broken = self.bench.there(code)
+        parts, unknown = [broken] if broken else [], code or changed
+        if job.failed:  # each file takes as long as all the tests do, and other jobs wait for theirs. So not too many
+            parts = [(path,) for path in broken[:5]]
+            if left := [path for new, gone, path in changes if (path,) not in parts and not is_test_path(path)
+                        and not new == gone == "0"]:  # in an empty one, there is nothing to look at
+                parts, unknown = [], left
+        for part in parts:
+            if self.ended():
+                break
             job.live = Live(testing="the tests are")
-            again = self.bench.run(job.commit, job.live, broken)
-            trial.more = again.seconds
+            again = self.bench.run(job.commit, job.live, part)
+            trial.more = max(trial.more, again.seconds)
             if not again.why:
-                return f", but they do not look at {some(broken)}"
-            if not again.none:
+                return f", but they do not look at {some(part)}"
+            if again.none:
+                break
+        else:
+            if parts:
                 return ""
-        return f", but laststand cannot tell whether they look at {some(code or [path for path, _ in changed])}"
+        return f", but laststand cannot tell whether they look at {some(unknown)}"
 
     def judge(self, job: Job) -> None:
         """The tests have looked at what a job has made, together with all that has landed before. If its session was
