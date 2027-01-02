@@ -1,5 +1,7 @@
 """Which files are source, which are tests, and which source files have a test. All of that goes by names, and each
 language has its own habits."""
+from pathlib import Path
+
 import pytest
 
 import laststand
@@ -32,3 +34,53 @@ def test_a_test_can_spell_the_name_in_another_way(tmp_path, source, test):
     for name in (source, test, "src/other.go"):
         write(tmp_path, name, "line\n" * 60)
     assert untested(tmp_path) == {"src/other.go"}
+
+
+# A source file, and what its tests are usually called. Whoever adds an ending to `code` adds a line here.
+USUAL = [
+    ("shop/cart.py", "tests/test_cart.py"),
+    ("src/cart.js", "src/cart.test.js"), ("src/cart.mjs", "test/cart.test.mjs"), ("src/cart.cjs", "test/cart.test.cjs"),
+    ("src/Cart.jsx", "src/__tests__/Cart.jsx"), ("src/Cart.tsx", "src/Cart.test.tsx"),
+    ("src/cart.ts", "src/cart.spec.ts"), ("src/cart.mts", "src/cart.spec.mts"), ("src/cart.cts", "src/cart.spec.cts"),
+    ("src/Cart.vue", "src/Cart.spec.ts"), ("src/ShopCart.vue", "tests/unit/shop-cart.spec.js"),
+    ("src/lib/Cart.svelte", "src/lib/Cart.svelte.test.ts"), ("src/components/Cart.astro", "test/Cart.test.ts"),
+    ("cart.go", "cart_test.go"), ("src/cart.rs", "tests/cart.rs"), ("src/cart.zig", "test/cart.zig"),
+    ("src/cart.c", "tests/test_cart.c"), ("src/cart.cc", "src/cart_test.cc"), ("src/cart.cpp", "tests/CartTest.cpp"),
+    ("src/cart.cxx", "tests/cart_test.cxx"), ("include/cart.h", "tests/cart_test.cc"),
+    ("include/cart.hh", "tests/cart_test.cc"), ("include/cart.hpp", "tests/cart_test.cpp"),
+    ("include/cart.hxx", "tests/cart_test.cxx"),
+    ("Shop/Cart.m", "ShopTests/CartTests.m"), ("Shop/Cart.mm", "ShopTests/CartTests.mm"),
+    ("cart.m", "tests/testCart.m"),  # MATLAB
+    ("Sources/Shop/Cart.swift", "Tests/ShopTests/CartTests.swift"),
+    ("Shop/Cart.cs", "Shop.Tests/CartTests.cs"), ("src/Shop/Cart.fs", "tests/Shop.Tests/CartTests.fs"),
+    ("src/main/java/Cart.java", "src/test/java/CartTest.java"),
+    ("src/main/kotlin/Cart.kt", "src/test/kotlin/CartTest.kt"),
+    ("src/main/scala/Cart.scala", "src/test/scala/CartSpec.scala"),
+    ("src/main/groovy/Cart.groovy", "src/test/groovy/CartSpec.groovy"),
+    ("src/shop/cart.clj", "test/shop/cart_test.clj"), ("src/shop/cart.cljs", "test/shop/cart_test.cljs"),
+    ("src/shop/cart.cljc", "test/shop/cart_test.cljc"),
+    ("lib/cart.dart", "test/cart_test.dart"), ("lib/cart.rb", "spec/cart_spec.rb"),
+    ("src/Cart.php", "tests/CartTest.php"),
+    ("lib/Shop/Cart.pm", "t/shop-cart.t"), ("bin/cart.pl", "t/cart.t"), ("src/cart.lua", "spec/cart_spec.lua"),
+    ("R/cart.R", "tests/testthat/test-cart.R"), ("src/cart.jl", "test/test_cart.jl"),
+    ("lib/shop/cart.ex", "test/shop/cart_test.exs"), ("src/cart.erl", "test/cart_SUITE.erl"),
+    ("src/cart.gleam", "test/cart_test.gleam"), ("src/Shop/Cart.hs", "test/Shop/CartSpec.hs"),
+    ("lib/cart.ml", "test/test_cart.ml"), ("src/Cart.sol", "test/Cart.t.sol"),
+    ("bin/cart.sh", "test/cart.bats"), ("lib/cart.bash", "test/cart.bats"), ("cart.zsh", "tests/cart.zsh"),
+    ("cart.ksh", "tests/cart.ksh"),
+    ("Cart.ps1", "Cart.Tests.ps1"), ("Shop.psm1", "tests/Shop.Tests.ps1"),
+]
+
+
+@pytest.mark.parametrize("source, test", USUAL)
+def test_a_file_with_its_usual_test_needs_no_other(tmp_path, source, test):
+    other = str(Path(source).with_name(f"basket{Path(source).suffix}").as_posix())
+    for name in (source, test, other):
+        write(tmp_path, name, "line\n" * 60)
+    assert {f.path: f.is_test for f in scan(tmp_path).files} == {source: False, test: True, other: False}
+    assert untested(tmp_path) == {other}
+
+
+def test_each_language_is_tried():
+    tried = {Path(name).suffix.lower() for pair in USUAL for name in pair}
+    assert laststand.CODE_EXT <= tried

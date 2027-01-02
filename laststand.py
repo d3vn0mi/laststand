@@ -77,8 +77,10 @@ smart = false
 smart-model = "haiku"
 thrifty = false
 only = []
-code = [".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".rb", ".php", ".c", ".cc", ".cpp", ".h", ".hpp",
-        ".cs", ".kt", ".swift", ".scala", ".sh", ".lua", ".dart"]
+code = [".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".vue", ".svelte", ".astro", ".go", ".rs",
+        ".zig", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".m", ".mm", ".swift", ".cs", ".fs", ".java",
+        ".kt", ".scala", ".groovy", ".clj", ".cljs", ".cljc", ".dart", ".rb", ".php", ".pl", ".pm", ".t", ".lua", ".r",
+        ".jl", ".ex", ".erl", ".gleam", ".hs", ".ml", ".sol", ".sh", ".bash", ".zsh", ".ksh", ".bats", ".ps1", ".psm1"]
 
 # price: list price in $ per million input tokens on 2026-12-27 (Haiku 5.5, Sonnet 5.6, Opus 5.6)
 # quality: scales the value that a job delivers
@@ -1001,10 +1003,13 @@ def scan(root, exclude=(), focus=()) -> RepoScan:
         set_limits(s, names, s.here, list(focus))
     if s.focus:  # in a very big repository, the last ones will not be looked at
         files.sort(key=lambda p: p.relative_to(root).as_posix() not in s.focus)
+    known = CODE_EXT | BROKEN.keys()
     for p in files:
-        if p.suffix.lower() not in CODE_EXT or p.is_symlink():
+        if (ending := p.suffix.lower()) not in known or p.is_symlink():
             continue
         rel = p.relative_to(root).as_posix()
+        if ending not in CODE_EXT and not is_test_path(rel):  # .exs: all but the tests are scripts, such as migrations
+            continue
         if rel in s.off:
             if is_test_path(rel):  # it still shows what has been tested
                 s.absent_tests.append(rel)
@@ -1129,7 +1134,7 @@ def find_targets(s: RepoScan, limit: float = math.inf, until: float = math.inf, 
 
 # ----------------------------------------------------------------- how to run the tests
 
-JVM = (".java", ".kt", ".scala")
+JVM = (".java", ".kt", ".scala", ".groovy")
 # A file, the endings of the test files that go with it, and the command that runs them.
 TEST_TOOLS = (("go.mod", (".go",), "go test ./..."), ("Cargo.toml", (".rs",), "cargo test"),
               ("mvnw", JVM, "./mvnw test"), ("pom.xml", JVM, "mvn test"),
@@ -1140,13 +1145,14 @@ TEST_TOOLS = (("go.mod", (".go",), "go test ./..."), ("Cargo.toml", (".rs",), "c
               (".rspec", (".rb",), "bundle exec rspec"), ("Rakefile", (".rb",), "bundle exec rake test"))
 JS_TOOLS = {"package-lock.json": "npm test", "npm-shrinkwrap.json": "npm test", "pnpm-lock.yaml": "pnpm test",
             "yarn.lock": "yarn test", "bun.lock": "bun run test", "bun.lockb": "bun run test"}  # by the lock file
-JS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte"}
+JS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte", ".astro"}
 PY_TEST_RE = re.compile(r"^(test_.*|tests?|.*_test)\.py$", re.I)  # a test folder also has Python that is no test
 RUST_TEST = r"#\[([a-z_]+::)*test"  # they are in the source files
 # Files with these endings have their tests set up in the same way. Each other ending is a language of its own.
 LANGUAGES = {ending: name for name, endings in {
-    "JS": JS, "JVM": JVM, "C": {".c", ".cc", ".cpp", ".h", ".hpp"}, "Elixir": {".ex", ".exs"}, "Perl": {".pl", ".pm"},
-    "shell": {".sh", ".bash", ".zsh", ".ksh"}}.items() for ending in endings}
+    "JS": JS, "JVM": JVM, "C": {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}, "Objective-C": {".m", ".mm"},
+    "Clojure": {".clj", ".cljs", ".cljc"}, "Elixir": {".ex", ".exs"}, "Perl": {".pl", ".pm", ".t"},
+    "PowerShell": {".ps1", ".psm1"}, "shell": {".sh", ".bash", ".zsh", ".ksh", ".bats"}}.items() for ending in endings}
 
 
 def language(path: str) -> str:
@@ -4445,7 +4451,7 @@ SETTINGS = {
     "focus": ("a list of patterns, as in a .gitignore", some_patterns),
     "after-run": ("a command (for none: false in a file, or '' if you type it)",
                   lambda value: value is not False and value != "" and a_line(value)),
-    "code": ('a list of file types, such as [".vue"]', some_endings),
+    "code": ('a list of file types, such as [".sql"]', some_endings),
 }
 ADD_UP = ("skip", "exclude", "code")  # what one place says does not replace what another one does
 # All others decide what you spend, and that is not for a repository to say. So does the price of a model.
