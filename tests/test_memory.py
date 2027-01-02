@@ -134,9 +134,22 @@ def test_what_is_remembered_is_not_pushed_out_by_runs_that_say_nothing_about_it(
     for _ in range(2):
         too_late = run(shop, calib, build_tasks(scan(shop)), deadline=time.time() - 1)
         assert too_late["jobs"] == []
+        in_vain = do(shop, calib, monkeypatch, "bughunt", work=lambda *_: Result(False, 0, 0.0, error="no connection"))
+        assert {j["verdict"] for j in in_vain["jobs"]} == {"failed"}
         do(shop / "web", calib, monkeypatch, "bughunt", work=lambda *_: None)
         change(shop, "web/src/a.py", 25)
-    assert len(records(shop)) == 5 and "security" not in [t.kind for t in offered(shop)[0].values()]
+    assert len(records(shop)) == 7 and "security" not in [t.kind for t in offered(shop)[0].values()]
+
+
+def test_a_run_counts_if_a_job_has_failed_right_after_its_work_has_landed(shop, calib, monkeypatch):
+    """Its branch waits for the user, so nothing else may change these files."""
+    r = do(shop, calib, monkeypatch, "todo")
+    for j in r["jobs"]:
+        j.update(verdict="failed", status="interrupted")
+    (laststand.state_dir(shop) / f"run-{r['stamp']}.json").write_text(json.dumps(r), "utf-8")
+    jobs, why = offered(shop)
+    assert not [t.title for t in jobs.values() if t.write and t.file in {"src/a.py", "src/b.py", "src/c.py"}]
+    assert f"{r['branch']} has changed the same file, and waits for your review" in why.values()
 
 
 def test_all_that_waits_is_listed_even_if_there_is_enough_else_to_do(shop, calib, monkeypatch):
@@ -791,6 +804,18 @@ def test_a_job_that_was_done_before_is_offered_again_if_the_last_run_has_not_fin
     assert len(done) == 3 and not done & set(offered(shop)[0])
     decide(shop, judged(shop, calib, monkeypatch, Trial(), work=half), "merge")
     assert done <= set(offered(shop)[0])
+
+
+def test_a_job_that_was_done_before_stays_so_if_the_last_one_was_stopped_before_it_had_changed_anything(
+        shop, calib, monkeypatch):
+    """That says nothing about the work of the first one. Or after a run with --again that loses its connection, all
+    would come back. The run itself counts: its audit was done by then."""
+    done = {j["id"] for j in do(shop, calib, monkeypatch, "todo", work=lambda *_: None)["jobs"]}
+    again = [t for t in build_tasks(scan(shop)) if t.kind in ("security", "todo")]
+    r = judged(shop, calib, monkeypatch, Trial(), again, work=lambda folder, prompt, live: (
+        Result(False, 5000, 0.02, error="stopped") if "src/" in prompt else None))
+    assert {j["id"]: j["verdict"] for j in r["jobs"] if j["kind"] == "todo"} == dict.fromkeys(done, "failed")
+    assert not {"security", "todo"} & {t.kind for t in offered(shop)[0].values()}
 
 
 @pytest.mark.parametrize("error", [laststand.Misfit("another job has changed a.py"), RuntimeError("git has failed")])

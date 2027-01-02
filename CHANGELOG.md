@@ -21,6 +21,8 @@ settled.
   other work says that something is missing. Such jobs can be offered again, and laststand does not learn from them that
   so few tokens are enough. [Tested](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#tested) has
   the rules.
+- Runs in which all jobs have failed no longer count as some of the last 20 that laststand looks back on. After 20 of
+  them in a row, for example without a connection, it had forgotten what was done before, and offered it again.
 
 ## [0.6.0] - 2027-01-02
 

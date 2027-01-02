@@ -82,26 +82,30 @@ A run does not buy what an earlier one has already done. A job is not offered ag
   lines of one file, and for a security audit those of all source files. A dependency audit comes back as soon as one
   line of a manifest has changed. What the run itself has changed does not count.
 
-The second rule also goes for work that you have thrown away, since it would probably come out the same. Jobs that have
-failed or were parked are offered again, and so is everything that you ask for with `--task` or `--write-task`. A job
-that is [not finished](#tested) is offered again once you have taken over what it has done, or have thrown it away. So a
-`tests` job can come back although some of its tests are there by then. It may not if you have changed those while
-taking them over: then they could just as well be yours. What `--smart` proposes is not compared with earlier runs
-either. The review of recent commits only covers those that have arrived since the last one, up to ten, and not those of
-the run itself, which has reviewed them. It leaves out folders that [another login](settings.md#several-logins) is there
-for. If their diff has more than 200,000 characters, it only gets the beginning, with the newest commits, and is asked
-to say what it has seen. A file with a new name is a new file.
+The second rule also goes for work that you have thrown away, since it would probably come out the same. What you ask
+for with `--task` or `--write-task` is always offered. So are jobs that have failed or were parked. One that never gets
+done costs something each time, and can keep others from their turn: then [leave it out](settings.md#which-jobs) by its
+id.
+
+A job that is [not finished](#tested) is offered again once you have taken over what it has done, or have thrown it
+away. So a `tests` job can come back although some of its tests are there by then. It may not if you have changed those
+while taking them over: then they could just as well be yours.
+
+What `--smart` proposes is not compared with earlier runs. The review of recent commits only covers those that have
+arrived since the last one, up to ten, and not those of the run itself, which has reviewed them. It leaves out folders
+that [another login](settings.md#several-logins) is there for. If their diff has more than 200,000 characters, it only
+gets the beginning, with the newest commits, and is asked to say what it has seen. A file with a new name is a new file.
 
 A job of [your own kinds](jobs.md) looks at the file that its line names. If it names none, the job is done for good,
 until the line says something else. One without a line is about the whole repository.
 
-`laststand scan` lists what is not offered, with the reason. `plan` and `run` say how much that is. `--again` offers all
-of that.
+`laststand scan` lists what is not offered, with the reason. `plan` and `run` say how much that is. With `--again`, none
+of these reasons counts.
 
 laststand knows all this from the records of the last 20 runs, and from git. So it remembers nothing outside of a git
 repository. If git cannot tell what has changed, for example because you have rewritten the history, the job is offered.
-Each folder of a repository that you name has a memory of its own. Mock runs do not count, and neither do runs of 0.1 or
-those that have not started a single job. To make it forget, delete the `run-*.json` [files](#files).
+Each folder of a repository that you name has a memory of its own. Mock runs do not count, and neither do runs of 0.1,
+or those in which no job was started or all have failed. To make it forget, delete the `run-*.json` [files](#files).
 
 ## What a job is worth
 
@@ -459,9 +463,9 @@ names, paths or prompts are. The next plan uses it for:
   kind and model. It starts as if two had needed what such jobs with other models say, and that in turn with what all
   other kinds say. So a single job that is out of the ordinary changes nothing, and what holds on your machine is known
   after three. It stays between a quarter and four times the starting point. A job that has failed or was not finished
-  counts only if it had already used more than its estimate. And one that the scan has found counts only as long as its
-  kind has the same numbers here as it had there and then: a settings file can change them. Lines that 0.5 or an older
-  version has written do not count, because they do not have that size.
+  counts only if it had already used more than its estimate, but then each time that it is tried. And one that the scan
+  has found counts only as long as its kind has the same numbers here as it had there and then: a settings file can
+  change them. Lines that 0.5 or an older version has written do not count, because they do not have that size.
 - **Price.** The median dollars per token for each model. Before the first job it comes from list prices of
   2026-12-27.
 - **Time.** The median tokens per second for each model, or for all if there is no job with that one yet. Before the

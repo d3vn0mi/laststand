@@ -331,7 +331,10 @@ documented 7 of 21 functions, has stopped in time, and counted as verified. Only
 answer has a part on what was left undone, such as tests that it could not run: of 30 answers to editing jobs that we
 have read, two were from jobs that had really ended early. No search for words can tell. So each of these jobs is asked
 for one line with a fixed beginning. It can only make work count for less: without it, the tests decide as before. The
-work lands by the rules for finished work, because no change was cut off. If there is none, the job has failed, like one
-that was stopped. So it is offered again in every run, and may cost something each time. But to count a job as done
-that says it is not, and never to offer it again, would be worse. Jobs that only read are not asked. Who reads a report
-sees what it leaves out, and the next one would begin from scratch and cost as much again.
+work lands by the rules for finished work, because no change was cut off. Jobs that only read are not asked. Who reads
+a report sees what it leaves out, and the next one would begin from scratch and cost as much again.
+
+If such a job has changed nothing, it has failed, like one that was stopped before its first change. So later runs offer
+it again, unless an earlier one has done it. That has a price: one that never gets done costs something each time, and
+can keep others from their turn. But the other way would be worse. A job would count as done that says itself that it is
+not, and nobody would hear of it again. This one you can see in each report, and leave out by its id.

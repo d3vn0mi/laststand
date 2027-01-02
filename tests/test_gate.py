@@ -1310,6 +1310,7 @@ def early(*files, text="x = 1\n", said="UNFINISHED: two of three functions\n\nI 
     ("## Unfinished: 12 of 19 functions", True),
     ("- **Unfinished:** 12 of 19 functions", True),
     ("I documented 7 of 19 functions.\n\nUNFINISHED: the others", True),
+    ("I documented 7 of 19 functions.\n\n- **UNFINISHED:** the others", True),
     ("UNFINISHED:\n- a.py\n- b.py", True),
     ("UNFINISHED: no tests for merge() yet", True),
     ("UNFINISHED: None of the 14 functions after parse_row() has a docstring yet.", True),
@@ -1360,8 +1361,8 @@ def test_the_line_is_found_in_what_the_cli_says(fake_claude, tested, calib, monk
 def test_only_editing_jobs_are_asked_for_it(tested):
     """The others write for the user, who sees for themselves what is not in there."""
     line = "the first line of that summary must be `UNFINISHED: ` and what is still to do. "
-    other = ("These are no reasons to write that line: that you could not run the tests, what you have left alone on "
-             "purpose, and anything outside of this task.")
+    other = ("These are no reasons to write that line: that there was nothing to do, that you could not run the tests, "
+             "what you have left alone on purpose, and anything outside of this task.")
     asked = {(t.write, line + other in t.prompt, "UNFINISHED" in t.prompt) for t in build_tasks(scan(tested))}
     assert asked == {(True, True, True), (False, False, False)}
 
@@ -1381,16 +1382,17 @@ def test_it_lands_like_finished_work(tested, calib, monkeypatch, files, verdict,
     assert job["status"] == f"ok (committed, tests pass, but {but})"
 
 
-@pytest.mark.parametrize("work, test, verdict, status", [
-    (early(), "", "unverified", r"ok \(committed, not tested, and {}\)"),
+@pytest.mark.parametrize("work, test, verdict, status, legend", [
+    (early(), "", "unverified", r"ok \(committed, not tested, and {}\)",
+     "Unverified: it is on the branch, but nothing has tested it."),
     (early(text="def (\n"), SUITE, "parked",
-     r"parked: the tests fail with it: SyntaxError.*, and {} \(its changes: .*\)"),
+     r"parked: the tests fail with it: SyntaxError.*, and {} \(its changes: .*\)", "Parked: it is not on the branch."),
 ])
-def test_its_status_says_so_whatever_becomes_of_it(tested, calib, monkeypatch, work, test, verdict, status):
+def test_its_status_says_so_whatever_becomes_of_it(tested, calib, monkeypatch, work, test, verdict, status, legend):
     Team(monkeypatch, work=work)
     [job] = run(tested, calib, edits("a"), test=test)["jobs"]
     assert (job["verdict"], job["finished"]) == (verdict, False)
-    assert re.fullmatch(status.format(MISSING), job["status"])
+    assert re.fullmatch(status.format(MISSING), job["status"]) and legend in report(tested)
 
 
 @pytest.mark.parametrize("test", [SUITE, ""])
@@ -1400,7 +1402,7 @@ def test_a_job_that_says_so_and_has_changed_nothing_has_failed(tested, calib, mo
     Team(monkeypatch, work=lambda *_: Result(True, 5000, 0.02, "UNFINISHED: all of it"))
     r = run(tested, calib, edits("a"), test=test)
     [job] = r["jobs"]
-    assert job["status"] == "failed: it has changed nothing, and its answer says what is missing"
+    assert job["status"] == "failed: nothing to commit, and its answer says what is missing"
     assert (job["verdict"], job["finished"], job["commit"]) == ("failed", False, "")
     assert (r["exit"], r["value"], r["branch"]) == (1, 0, "")
 

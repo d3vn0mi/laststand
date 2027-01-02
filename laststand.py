@@ -351,8 +351,8 @@ RULES_WRITE = (
     "attribution to files. Finish with a short summary: what you did, files touched, "
     "anything left undone. If you have to end before this task is done, for example because "
     "your budget runs low, the first line of that summary must be `UNFINISHED: ` and what is "
-    "still to do. These are no reasons to write that line: that you could not run the tests, what "
-    "you have left alone on purpose, and anything outside of this task."
+    "still to do. These are no reasons to write that line: that there was nothing to do, that you "
+    "could not run the tests, what you have left alone on purpose, and anything outside of this task."
 )
 RULES_READ = (
     "\n\nRules: this is a read-only task - do not modify any file. Be economical: read "
@@ -1441,7 +1441,8 @@ class Past:
             with contextlib.suppress(Exception):  # it is not a whole one, or not one of ours. The others still count
                 r = json.loads(file.read_text(encoding="utf-8"))
                 r.update(began=int(r["began"]), day=time.strftime("%Y-%m-%d", time.localtime(r["began"])))
-                if r["jobs"] and not r["mock"]:
+                # If all jobs have failed, it says nothing. Such runs must not push out the others.
+                if not r["mock"] and any(j["commit"] or j["verdict"] != "failed" for j in r["jobs"]):
                     count[r["folder"]] = count.get(r["folder"], 0) + 1
                     if (count[r["folder"]] <= RUNS and re.fullmatch(r"(laststand[/-][\d-]+)?", r["branch"])
                             and all(re.fullmatch("[0-9a-f]{40,64}", r[name]) for name in ("base", "tip"))):
@@ -3796,7 +3797,7 @@ class Run:
                         job.future = self.pool.submit(self.try_out, job)
                         return
                     if not (job.commit or job.entry["finished"]):
-                        self.settle(job, job.failed or f"failed: it has changed nothing, and {MISSING}", "failed")
+                        self.settle(job, job.failed or f"failed: nothing to commit, and {MISSING}", "failed")
                         continue
                     if job.commit:
                         self.publish(job)
