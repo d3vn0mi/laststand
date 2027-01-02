@@ -8,6 +8,11 @@ settled.
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-02
+
+Less of the work that is paid for is lost: what a stopped job has done by then can land, and the first estimates are
+closer to what jobs really need.
+
 ### Changed
 
 - Work of a job that was stopped, for example at its cap or by your usage limit, now lands if it is in a single file
