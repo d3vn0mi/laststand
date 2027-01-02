@@ -1,5 +1,6 @@
 """One session: how it is started, followed, capped and stopped. A fake `claude` process plays the CLI."""
 import _thread
+import functools
 import json
 import re
 import signal
@@ -14,6 +15,7 @@ import pytest
 import laststand
 from conftest import (
     FAKE_CLAUDE,
+    NORMAL,
     QUIET,
     REAL_CLAUDE_CLI,
     REAL_CLAUDE_COMMAND,
@@ -32,6 +34,7 @@ from conftest import (
 )
 from laststand import WINDOWS, Live, Result, build_tasks, execute, parse_budget, scan
 
+one_session = functools.partial(REAL_RUN_CLAUDE, login=NORMAL)
 RECORDED = (Path(__file__).parent / "fixtures" / "session.jsonl").read_text(encoding="utf-8").splitlines()
 
 
@@ -95,7 +98,7 @@ def test_a_session_that_only_has_to_hand_over_its_result_gets_a_moment_for_that(
 def test_a_session_gets_its_prompt_on_stdin_not_in_its_arguments(fake_claude, tmp_path):
     started = fake_claude("replay")
     evil = "--dangerously-skip-permissions do evil \u767d\u6ca2"
-    r = REAL_RUN_CLAUDE(evil, tmp_path, "haiku", False, 0.5, 60)
+    r = one_session(evil, tmp_path, "haiku", False, 0.5, 60)
     assert r.ok and r.tokens == 11_849 and r.text.startswith("I wrote")
     assert started()["prompt"] == evil and not any("evil" in a for a in started()["args"])
 
@@ -103,7 +106,7 @@ def test_a_session_gets_its_prompt_on_stdin_not_in_its_arguments(fake_claude, tm
 @pytest.mark.parametrize("cap, given", [(0.5, "0.5000"), (0.0032, "0.0032"), (0.0, "0.0001")])
 def test_the_cli_gets_the_cap_of_the_job_and_not_more(fake_claude, tmp_path, cap, given):
     started = fake_claude("replay")
-    REAL_RUN_CLAUDE("p", tmp_path, "haiku", False, cap, 60)
+    one_session("p", tmp_path, "haiku", False, cap, 60)
     seen = started()["args"]
     assert seen[seen.index("--max-budget-usd") + 1] == given  # it refuses 0
 
@@ -111,7 +114,7 @@ def test_the_cli_gets_the_cap_of_the_job_and_not_more(fake_claude, tmp_path, cap
 @pytest.mark.parametrize("write,tools", [(False, "Read,Glob,Grep"), (True, "Read,Glob,Grep,Edit,Write")])
 def test_every_session_is_isolated_from_the_repo_and_the_users_setup(fake_claude, tmp_path, write, tools):
     started = fake_claude("replay")
-    REAL_RUN_CLAUDE("p", tmp_path, "haiku", write, 0.5, 60)
+    one_session("p", tmp_path, "haiku", write, 0.5, 60)
     seen = started()["args"]
     after = {flag: seen[i + 1] for i, flag in enumerate(seen[:-1]) if flag.startswith("--")}
     assert "--restricted" in seen and "--strict-mcp-config" in seen  # no hooks, plugins, MCP servers, outside files
@@ -124,7 +127,7 @@ def test_every_session_is_isolated_from_the_repo_and_the_users_setup(fake_claude
 def test_oracle_session_gets_no_tools_at_all(fake_claude, plain, calib):
     started = fake_claude("replay")
     s = scan(plain)
-    laststand.smart_score(s, build_tasks(s), "g", parse_budget("$5"), calib, "haiku", runner=REAL_RUN_CLAUDE)
+    laststand.smart_score(s, build_tasks(s), "g", parse_budget("$5"), calib, "haiku", runner=one_session)
     seen = started()["args"]
     assert seen[seen.index("--tools") + 1] == "" and seen[seen.index("--allowedTools") + 1] == ""
 
@@ -132,7 +135,7 @@ def test_oracle_session_gets_no_tools_at_all(fake_claude, plain, calib):
 def test_extra_cli_arguments_reach_the_session(fake_claude, monkeypatch, tmp_path):
     started = fake_claude("replay")
     monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", "--append-system-prompt 'a b'")
-    REAL_RUN_CLAUDE("p", tmp_path, "haiku", False, 0.5, 60)
+    one_session("p", tmp_path, "haiku", False, 0.5, 60)
     assert started()["args"][-2:] == ["--append-system-prompt", "a b"]
 
 
@@ -154,7 +157,8 @@ def settings_file(tmp_path, monkeypatch):
     return tmp_path / "my own.json"
 
 
-@pytest.mark.parametrize("text", ["--settings '{}'", "--settings='{}'", "--settings '~/my own.json'"])
+@pytest.mark.parametrize("text", [
+    "--settings '{}'", "--settings='{}'", "--settings ' {}'", "--settings '~/my own.json'"])
 def test_a_settings_file_for_the_jobs_has_the_same_path_everywhere(settings_file, monkeypatch, text):
     monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", "--effort low " + text.format(settings_file) + " --add-dir x")
     *before, settings, option, value = laststand.extra_args()
@@ -163,8 +167,9 @@ def test_a_settings_file_for_the_jobs_has_the_same_path_everywhere(settings_file
 
 
 def test_the_settings_for_the_jobs_need_no_file(monkeypatch):
-    monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", """--settings '{"env": {"A": "b"}}'""")
-    assert laststand.extra_args() == ['--settings={"env": {"A": "b"}}']
+    for blank in "", " ", "\n":
+        monkeypatch.setenv("LASTSTAND_CLAUDE_ARGS", f"""--settings '{blank}{{"env": {{"A": "b"}}}}'""")
+        assert laststand.extra_args() == ['--settings={"env": {"A": "b"}}']
 
 
 @pytest.mark.parametrize("text, named", [
@@ -192,7 +197,7 @@ def test_the_cli_is_the_one_on_the_path(fake_claude, monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(tmp_path), prepend=laststand.os.pathsep)
     laststand.find_tool.cache_clear()
     try:
-        r = REAL_RUN_CLAUDE("p", tmp_path, "haiku", False, 0.5, 60)
+        r = one_session("p", tmp_path, "haiku", False, 0.5, 60)
     finally:
         laststand.find_tool.cache_clear()
     assert r.ok and r.tokens == 11_849, r
@@ -210,14 +215,14 @@ def test_a_missing_cli_is_an_outage(monkeypatch, tmp_path):
     monkeypatch.setattr(laststand, "claude_cli", REAL_CLAUDE_CLI)
     monkeypatch.setattr(laststand, "claude_command", REAL_CLAUDE_COMMAND)
     monkeypatch.setattr(laststand, "find_tool", lambda name: None)
-    r = REAL_RUN_CLAUDE("p", tmp_path, "haiku", False, 0.5, 60)
+    r = one_session("p", tmp_path, "haiku", False, 0.5, 60)
     assert r.outage and not r.ok and "not found" in r.error
 
 
 def test_a_cli_that_gives_up_at_once_is_an_outage_with_its_message(fake_claude, tmp_path):
     fake_claude("refuse")
     prompt = "more than a pipe holds " * 50_000  # it ends before it has read this
-    r = REAL_RUN_CLAUDE(prompt, tmp_path, "haiku", False, 0.5, 60)
+    r = one_session(prompt, tmp_path, "haiku", False, 0.5, 60)
     assert r.outage and not r.known and "unknown option '--restricted'" in r.error
 
 
@@ -228,7 +233,7 @@ def test_a_token_budget_holds_even_if_a_session_costs_next_to_nothing(fake_claud
     fake_claude("endless")
     s = scan(plain)
     budget = parse_budget("30k")
-    r = execute(s, build_tasks(s), budget, calib, "", ["opus"], **QUIET)
+    r = execute(s, build_tasks(s), budget, calib, "", ["opus"], login=NORMAL, **QUIET)
     assert "stopped at its cap of" in r["jobs"][0]["status"]
     assert 0.9 * budget.total < r["spent"] <= budget.total + 5010  # at most one response more
 
@@ -236,7 +241,7 @@ def test_a_token_budget_holds_even_if_a_session_costs_next_to_nothing(fake_claud
 def test_a_dollar_budget_is_the_clis_to_keep(fake_claude, plain, calib):
     started = fake_claude("replay")
     s = scan(plain)
-    execute(s, security_job(s), parse_budget("$0.30"), calib, "", ["opus"], **QUIET)
+    execute(s, security_job(s), parse_budget("$0.30"), calib, "", ["opus"], login=NORMAL, **QUIET)
     seen = started()["args"]
     assert 0.01 <= float(seen[seen.index("--max-budget-usd") + 1]) <= 0.30
 
@@ -246,7 +251,7 @@ def test_a_session_that_runs_out_of_time_reports_what_it_really_spent(fake_claud
     monkeypatch.setattr(laststand, "GRACE", 0.5)
     fake_claude(how)
     began = time.monotonic()
-    r = REAL_RUN_CLAUDE("p", tmp_path, "haiku", False, 0.5, 1.5)
+    r = one_session("p", tmp_path, "haiku", False, 0.5, 1.5)
     assert not r.ok and r.known and not r.outage and r.error == "timeout after 2 s"
     assert r.tokens == 3 * 1002 and r.usd > 0 and time.monotonic() - began < 15
 
@@ -255,14 +260,14 @@ def test_a_session_that_never_says_anything_is_charged_its_cap(fake_claude, monk
     monkeypatch.setattr(laststand, "GRACE", 0.5)
     fake_claude("silent")
     s = scan(plain)
-    r = execute(s, security_job(s), parse_budget("1M"), calib, "", ["opus"], task_timeout=1, **QUIET)
+    r = execute(s, security_job(s), parse_budget("1M"), calib, "", ["opus"], task_timeout=1, login=NORMAL, **QUIET)
     assert r["spent"] == 4 * r["jobs"][0]["est_tokens"] > 0 and "timeout after 1 s" in r["jobs"][0]["status"]
 
 
 def test_a_finished_session_that_does_not_end_is_put_to_an_end(fake_claude, monkeypatch, tmp_path):
     monkeypatch.setattr(laststand, "GRACE", 0.5)
     fake_claude("hang")
-    r = REAL_RUN_CLAUDE("p", tmp_path, "haiku", False, 0.5, 60)
+    r = one_session("p", tmp_path, "haiku", False, 0.5, 60)
     assert r.ok and r.text == "done" and r.seconds < 15
 
 
@@ -286,7 +291,7 @@ def test_paid_usage_that_begins_with_the_last_response_ends_the_run_but_spares_t
 def test_a_cap_does_not_hide_that_paid_usage_has_begun(fake_claude, tmp_path):
     fake_claude("overage")
     live = Live(max_tokens=10_000)  # reached with the response that is the first to be paid for
-    r = REAL_RUN_CLAUDE("p", tmp_path, "haiku", False, 0.5, 60, live=live)
+    r = one_session("p", tmp_path, "haiku", False, 0.5, 60, live=live)
     assert "stopped at its cap" in r.error and live.over == laststand.OVERAGE
 
 
@@ -314,7 +319,7 @@ def test_nothing_is_killed_after_a_session_has_ended(fake_claude, monkeypatch, t
     """The timer for a session that ignores the interrupt may still be running. The process number may be reused."""
     fake_claude("replay")
     live = Live()
-    REAL_RUN_CLAUDE("p", tmp_path, "haiku", False, 0.5, 60, live=live)
+    one_session("p", tmp_path, "haiku", False, 0.5, 60, live=live)
     monkeypatch.setattr(laststand.os, "killpg", lambda *_: pytest.fail("a signal was sent"), raising=False)
     monkeypatch.setattr(laststand.subprocess, "run", lambda *_, **__: pytest.fail("a command was started"))
     live.kill()
@@ -325,7 +330,7 @@ def test_a_session_that_has_to_end_before_it_has_begun_is_not_waited_for(fake_cl
     fake_claude("silent")
     live, began = Live(), time.monotonic()
     live.stop("interrupted")
-    r = REAL_RUN_CLAUDE("p", tmp_path, "haiku", False, 0.5, 60, live=live)
+    r = one_session("p", tmp_path, "haiku", False, 0.5, 60, live=live)
     assert r.error == "interrupted" and not r.known and time.monotonic() - began < laststand.GRACE / 2
 
 
@@ -373,7 +378,7 @@ def test_a_session_is_not_ended_with_a_program_from_the_current_folder(fake_clau
     monkeypatch.chdir(tmp_path)
     fake_claude("stuck")
     began = time.monotonic()
-    r = REAL_RUN_CLAUDE("p", tmp_path, "haiku", False, 0.5, 1.5)
+    r = one_session("p", tmp_path, "haiku", False, 0.5, 1.5)
     assert r.error == "timeout after 2 s" and time.monotonic() - began < 15
 
 
@@ -382,7 +387,7 @@ def test_a_launcher_in_between_does_not_keep_the_interrupt_from_the_session(fake
     fake_claude("stuck")
     monkeypatch.setattr(laststand, "claude_command", lambda: ["sh", "-c", '"$@"; exit $?', "launcher", *FAKE_CLAUDE])
     began = time.monotonic()
-    r = REAL_RUN_CLAUDE("p", tmp_path, "haiku", False, 0.5, 1.5)
+    r = one_session("p", tmp_path, "haiku", False, 0.5, 1.5)
     assert r.known and r.tokens == 3 * 1002 and time.monotonic() - began < laststand.GRACE
 
 
@@ -395,7 +400,7 @@ def test_a_launcher_that_is_gone_does_not_leave_the_session_behind(monkeypatch, 
     script = f"""trap "" INT; (echo '{last_words}'; exec sleep 30) & echo $! > '{pid}'; exit 0"""
     monkeypatch.setattr(laststand, "claude_command", lambda: ["sh", "-c", script])
     began = time.monotonic()
-    REAL_RUN_CLAUDE("p", tmp_path, "haiku", False, 0.5, 1)
+    one_session("p", tmp_path, "haiku", False, 0.5, 1)
     assert time.monotonic() - began < 10
     with pytest.raises(ProcessLookupError):
         for _ in range(50):  # until the system has cleared it away
@@ -407,7 +412,7 @@ def test_a_long_job_says_once_in_a_while_how_far_it_is(fake_claude, monkeypatch,
     monkeypatch.setattr(laststand, "PROGRESS", 0)
     fake_claude("stuck")
     said, s = [], scan(plain)
-    execute(s, security_job(s), parse_budget("2M"), calib, "", ["opus"], task_timeout=3,
+    execute(s, security_job(s), parse_budget("2M"), calib, "", ["opus"], login=NORMAL, task_timeout=3,
             say=lambda *a: said.append(" ".join(a)))
     assert "  [1] 0 min, 3.0k tokens so far" in said, said
 
@@ -419,8 +424,8 @@ import sys
 sys.path.insert(0, {root!r})
 import laststand
 laststand.claude_command = lambda: {fake!r}
-laststand.preflight = lambda: ("a test", "")
-laststand.usage = lambda payer: ([], False)
+laststand.preflight = lambda _: ("a test", "")
+laststand.usage = lambda *_: ([], False)
 sys.exit(laststand.main(["run", {repo!r}, "-b", "2M", "-y", "-j", "3", "--no-test", "--deadline", "10h"]))
 """
 

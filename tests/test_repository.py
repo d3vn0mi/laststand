@@ -199,12 +199,13 @@ def test_the_page_names_every_variable_for_the_end_of_a_run():
 @pytest.mark.parametrize("example", [block for page in (README, SETTINGS_PAGE, JOBS_PAGE, SCRIPTS_PAGE, USE_CASES)
                                      for block in re.findall(r"^```toml\n(.*?)^```$", page, re.M | re.S)])
 def test_the_examples_of_settings_can_be_copied(repo, capsys, example):
-    yours = any(word in example for word in ("[mode.", "[model.", "[job.", "models =", "after-run ="))
+    yours = any(word in example for word in ("[mode.", "[model.", "[login.", "[job.", "models =", "after-run ="))
     file = laststand.HOME / "config.toml" if yours else repo / "laststand.toml"
     file.parent.mkdir(exist_ok=True)
     file.write_text(example, encoding="utf-8")
     assert laststand.main(["plan", str(repo), "-b", "2M"]) == 0
-    assert file.name in capsys.readouterr().out or "[model." in example  # only one that is in use is named
+    named = file.name in capsys.readouterr().out  # only one that is in use is
+    assert named or "[model." in example or "[login." in example
 
 
 # An address of a file in this repository, for pages that are also read in other places

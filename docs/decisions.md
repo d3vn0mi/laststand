@@ -253,3 +253,45 @@ on one machine, and nobody could follow what is going on.
 The tests of all of them run before the first job, although some are only needed much later. In a fresh copy, the
 tests of many a project fail, because there is no database, or because git ignores a file that they need. If that came
 out when the last and biggest one has its turn, its part of the budget would be lost.
+
+## 19. A repository has one login, and never another one instead (2026-12-29)
+
+People have a plan for work and one of their own, and want to use up both. There are programs that change the login of
+Claude Code from one account to another. laststand does not bundle one, and is none. Such a program has to keep the
+tokens of all logins, and changes the login of every open session as well. Claude Code can do this by itself: it keeps
+one login in each folder that `CLAUDE_CONFIG_DIR` names. So laststand only passes on the name of a folder, for each
+session that it starts.
+
+**No login takes the place of another one.** It would be easy to go on with the next plan once one is used up. But who
+may see the code is the reason for two logins in the first place: an employer or a client has not agreed to somebody's
+own plan. And whether a program may do this at a limit is [not
+settled](https://github.com/d3vn0mi/laststand/issues/10). So whatever is not clear leaves the repository out: a login
+that is used up, one that nobody is logged in to, two that would fit. Only what no table names goes through the normal
+login, because that is what happens without any table.
+
+**All that a session sees counts.** Mostly that is a copy of the whole repository, even if somebody has only named a
+folder in it. So no part of that can have another login, wherever git has it: in the last commit, in the index, or as a
+new file, which a review gets to see. What a session cannot see does not count, or nobody could have a submodule of a
+client in a project of their own.
+
+**All places of the code count.** It would be simpler to look only at where a folder really is. But whoever has put a
+link into `~/work`, or has made a copy of a repository in `~/work` somewhere else, expects that both are work as well.
+So each link on the way counts, the folder at its end, and the repository that a copy comes from. If they disagree,
+nobody pays. The same goes if git cannot answer: that is not the same as a folder without git. A git folder that is
+kept apart from its files has all of the code as well. But few people think of that as a place of their code, so it
+only counts if no other place does. What nobody has gone through does not count, such as a link that somebody else could
+have taken to the same folder. To find those, laststand would have to look through the whole disk.
+
+**A login has one name.** With two, it would go on under the second one once it has come to its limit under the first
+one. So two tables cannot have the same folder, and one for the folder of the normal login gives that a name.
+
+**The word of Claude Code counts, not that of laststand.** A script with the name `claude` can choose the folder by
+itself, and an API key in the environment comes before each folder. So laststand asks who would pay, and which folder
+that is, and compares. That is before the first job. If a login ends later, Claude Code [goes
+on](https://code.claude.com/docs/en/authentication) with a sign-in for an API account, if one is saved. Those are in a
+folder of their own, which has a variable as well. So laststand sets both to the same folder, and then there is none.
+
+**Only plans have names.** What an API key spends is real money, and needs a budget of its own, in dollars. And credit
+that does not run out need not be used up.
+
+It is called a login and not an account, because on a computer an account can also be that of its user.

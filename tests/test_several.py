@@ -611,11 +611,12 @@ def test_what_keeps_all_of_them_from_starting_is_said_once(tmp_path, capsys, mon
     code, out, err = call(capsys, "run", *roots, "-b", "2M")
     assert (code, out) == (2, "") and err.startswith("error: nobody is here to agree to what this costs. ")
     full = [laststand.Window("session", "Current session", 100.0, time.time() + 3600)]
-    monkeypatch.setattr(laststand, "usage", lambda payer: (full, False))
+    monkeypatch.setattr(laststand, "usage", lambda *_: (full, False))
     code, out, err = call(capsys, "run", *roots, "-b", "2M", "--yes")
-    assert (code, err) == (2, "error: the limit is reached, and laststand does not go beyond it\n")
+    assert (code, err) == (2, "error: the limit of your Claude max plan is reached, and laststand does not go beyond "
+                              "it\n")
     assert out.count("Current session: 100% used") == 1 and out.count("paid by: ") == 1
-    monkeypatch.setattr(laststand, "preflight", lambda: ("", "claude is not logged in: run `claude` once to log in"))
+    monkeypatch.setattr(laststand, "preflight", lambda _: ("", "claude is not logged in: run `claude` once to log in"))
     code, out, err = call(capsys, "run", *roots, "-b", "2M", "--yes")
     assert (code, out, err) == (2, "", "error: claude is not logged in: run `claude` once to log in\n")
 
@@ -1126,8 +1127,8 @@ def test_who_pays_is_the_same_for_all(tmp_path, capsys, monkeypatch, turns, over
 
 def test_who_pays_is_asked_for_all_at_once(tmp_path, capsys, monkeypatch):
     roots, asked_for = [sized(tmp_path, name, 2) for name in ("one", "two", "three")], []
-    monkeypatch.setattr(laststand, "preflight", lambda: asked_for.append("who") or ("your Claude max plan", ""))
-    monkeypatch.setattr(laststand, "usage", lambda payer: asked_for.append("how much") or ([], False))
+    monkeypatch.setattr(laststand, "preflight", lambda _: asked_for.append("who") or ("your Claude max plan", ""))
+    monkeypatch.setattr(laststand, "usage", lambda *_: asked_for.append("how much") or ([], False))
     monkeypatch.setattr(laststand, "somebody_is_here", lambda: True)
     monkeypatch.setattr(laststand, "confirm", lambda question: False)
     assert call(capsys, "run", *roots, "-b", "2M")[0] == 1 and asked_for == ["who", "how much"]

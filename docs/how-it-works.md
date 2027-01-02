@@ -84,9 +84,9 @@ A run does not buy what an earlier one has already done. A job is not offered ag
 The second rule also goes for work that you have thrown away, since it would probably come out the same. Jobs that have
 failed or were parked are offered again, and so is everything that you ask for with `--task` or `--write-task`. What
 `--smart` proposes is not compared with earlier runs either. The review of recent commits only covers those that have
-arrived since the last one, up to ten, and not those of the run itself, which has reviewed them. If their diff has more
-than 200,000 characters, it only gets the beginning, with the newest commits, and is asked to say what it has seen. A
-file with a new name is a new file.
+arrived since the last one, up to ten, and not those of the run itself, which has reviewed them. It leaves out folders
+that [another login](settings.md#several-logins) is there for. If their diff has more than 200,000 characters, it only
+gets the beginning, with the newest commits, and is asked to say what it has seen. A file with a new name is a new file.
 
 A job of [your own kinds](jobs.md) looks at the file that its line names. If it names none, the job is done for good,
 until the line says something else. One without a line is about the whole repository.
@@ -404,9 +404,10 @@ they have run.
 using it, there is a mistake in its settings, or nothing to do. Of two folders that belong to the same repository,
 only the first one counts. A folder that does not exist is probably a typing mistake: then nothing begins at all.
 
-**A limit, an outage or Ctrl-C is for all.** The run ends, and those whose turn has not come are named in the end. The
-same happens once the time or the budget is used up. Until all is over, no other run can begin in any of these
-repositories.
+**A limit or an outage is for all that the same login pays for.** Mostly that is all of them, and the run ends. If you
+have [several logins](settings.md#several-logins), the repositories of the others still get their turns, with what is
+left. Ctrl-C ends all of it, and so does the end of the time or of the budget. Those whose turn has not come are named
+in the end. Until all is over, no other run can begin in any of these repositories.
 
 Each has a branch, a report and a record of its own, as if you had started it there alone. `clean` asks for each.
 

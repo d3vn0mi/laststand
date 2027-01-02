@@ -1035,6 +1035,10 @@ def test_a_token_in_the_environment_can_be_that_of_a_plan_or_not(repo, monkeypat
     answer_auth(monkeypatch, {"loggedIn": True, "authMethod": "oauth_token", "apiProvider": "firstParty"})
     assert laststand.main(["plan", str(repo), "-b", "2M"]) == 0
     assert f"paid by: the account behind the token in {name}\n" in capsys.readouterr().out
+    for both in "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN":  # Claude Code takes the first one then
+        monkeypatch.setenv(both, "made-up")
+    assert laststand.main(["plan", str(repo), "-b", "2M"]) == 0
+    assert "paid by: the account behind the token in ANTHROPIC_AUTH_TOKEN\n" in capsys.readouterr().out
 
 
 def test_what_stands_in_the_users_settings_of_claude_code_does_not_pay(repo, monkeypatch, capsys):
@@ -1057,7 +1061,7 @@ def test_who_pays_is_asked_with_the_settings_that_the_jobs_get(repo, monkeypatch
     take `auth status` as well. That can start a session."""
     asked = []
 
-    def cli(args, timeout=30):
+    def cli(args, login, timeout=30):
         asked.append(args)
         said = "2.1.358 (Claude Code)" if args == ["--version"] else json.dumps(KEY_LOGIN)
         return subprocess.CompletedProcess(args, 0, said, "")

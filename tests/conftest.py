@@ -15,6 +15,7 @@ from laststand import Calibration, Result, build_tasks  # noqa: E402
 
 REAL_RUN_CLAUDE = laststand.run_claude  # captured at import, before the autouse fixture replaces it
 REAL_CLAUDE_CLI = laststand.claude_cli
+NORMAL = laststand.Login()  # the one that pays if nobody has said anything about it
 REAL_CLAUDE_COMMAND = laststand.claude_command
 FIND_TESTS = laststand.find_tests
 FAKE_CLAUDE = [sys.executable, str(Path(__file__).with_name("fake_claude.py"))]
@@ -33,7 +34,7 @@ def answer_auth(monkeypatch, auth, version="2.1.358 (Claude Code)", usage="", by
     """A `claude` that only answers the free questions; a job must never reach it. `by_settings` is who is logged in for
     a session that reads the user's own settings of Claude Code, if that is somebody else. A job reads none. The
     question that ends with `late` gets no answer in time."""
-    def cli(args, timeout=30):
+    def cli(args, login, timeout=30):
         if args[-1] == late:
             raise subprocess.TimeoutExpired("claude", timeout)
         out = {"--version": version, "--restricted auth status": auth, "auth status": by_settings or auth,
@@ -51,6 +52,7 @@ def pytest_collection_modifyitems(items):
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
     laststand.start_over()  # without the settings of the test before
+    laststand.GIVEN_UP.clear()  # or its Ctrl-C
     monkeypatch.setattr(laststand, "HOME", tmp_path / "home")
     monkeypatch.setenv("LASTSTAND_HOME", str(tmp_path / "home"))  # for tests that start it as a program
     (tmp_path / "me").mkdir()

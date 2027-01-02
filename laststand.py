@@ -34,6 +34,7 @@ import textwrap
 import threading
 import time
 import tomllib
+import unicodedata
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -51,6 +52,7 @@ WINDOWS = os.name == "nt"
 VERSION = "0.4.0"
 HOME = Path(os.environ.get("LASTSTAND_HOME") or Path.home() / ".laststand").expanduser().absolute()
 MIN_CLAUDE = (2, 1, 248)  # first Claude Code release with --restricted
+MIN_NAMED = (2, 1, 286)  # the first one that never calls an API account a plan. A [login.NAME] has to be sure of that
 PROGRESS = 60  # seconds between two lines about a running job
 GRACE = 10  # seconds that a session, or git, gets to end by itself once the user wants the run to end
 ESTIMATES = "dollar figures are estimates at API list prices"  # Claude Code computes them, nobody bills them
@@ -574,12 +576,14 @@ class Budget:
     total: float
     spent: float = 0.0
     top: float = MODELS["opus"]["price"]  # list price of that strongest model
+    others: tuple = ()  # models that other repositories of the same call can use
 
     def cost(self, tokens: float, usd: float, model: str) -> float:
         return usd if self.unit == "usd" else tokens * (MODELS[model]["price"] / self.top)
 
     def counting(self, models: list) -> str:
         """How tokens are counted, in words. Empty if there is nothing to explain."""
+        models = list(dict.fromkeys([*models, *self.others]))
         top = max(models, key=lambda m: MODELS[m]["price"])
         rates = ", ".join(f"a {m} token is {self.cost(1, 0, m):g}" for m in models if m != top)
         return f"tokens count at the price of {top}: {rates}" if rates and self.unit == "tokens" else ""
@@ -865,6 +869,8 @@ class RepoScan:
     unused: list = field(default_factory=list)  # Patterns that match nothing. Somebody may have mistyped them
     targets: dict = field(default_factory=dict)  # kind that a settings file describes -> what its jobs are about
     diff: str | None = None  # what there is to review, once somebody has asked
+    apart: list = field(default_factory=list)  # folders that another login is there for: no prompt has code of theirs
+    left_out: dict = field(default_factory=dict)  # what `diff` does without for that -> how to tell git
 
     @property
     def code(self):
@@ -1528,6 +1534,22 @@ class Past:
         return int(git(self.s.root, "rev-list", "--count", *new, "--", check=True)), new
 
 
+def leave_out(s: RepoScan, which: list) -> dict:
+    """What another login is there for in the last commits -> how to tell git not to show it. They can spell that in
+    another way than the user, and git only knows capitals of ASCII. If some commits are left out, older ones take their
+    place: so this looks until it finds nothing new."""
+    parts, out = {one_spelling(part) for part in s.apart}, {}
+    while parts:
+        said = git(s.root, "-c", "diff.relative=false", "log", "--name-only", "--no-renames", "-z", "--format=", "-10",
+                   *which, *NO_SECRETS, *out.values(), check=True)
+        names = {start for name in said.split("\0") for start in itertools.accumulate(name.split("/"), "{}/{}".format)}
+        new = {name: f":(exclude,top,literal){name}" for name in names - {*out} if one_spelling(name) in parts}
+        if not new:
+            break
+        out |= new
+    return out
+
+
 def build_tasks(s: RepoScan, custom=(), custom_write=(), per_kind: int = 5, commits: int = MAX_COMMITS,
                 past: Past | None = None) -> list:
     """What could be done, without what earlier runs have done. `past.skipped` has that."""
@@ -1593,8 +1615,9 @@ def build_tasks(s: RepoScan, custom=(), custom_write=(), per_kind: int = 5, comm
         # Report jobs cannot run git, so the diff travels inside the prompt.
         new, which = (0, []) if s.dirty else past.new_commits(job_id("review", "recent"))
         if s.diff is None:
+            s.left_out = {} if s.dirty else leave_out(s, which)
             s.diff = uncommitted(s.root) if s.dirty else git_top(
-                s.root, DIFF_LIMIT, "log", *PLAIN_DIFF, "-p", "-10", "-D", *which, *NO_SECRETS)
+                s.root, DIFF_LIMIT, "log", *PLAIN_DIFF, "-p", "-10", "-D", *which, *NO_SECRETS, *s.left_out.values())
         if s.dirty:
             what, signal, state, about = "uncommitted changes", 1.5, "before", {}
             key = f"dirty {hashlib.sha1(s.diff.encode()).hexdigest()}"  # so each state of them is reviewed once
@@ -1722,7 +1745,7 @@ def goal_affinity(goal: str, kind: str) -> float:
 def price(tasks: list, goal: str, budget: Budget, models: list, calib: Calibration,
           done_per_kind: dict | None = None, past: Past | None = None) -> None:
     """Fill task.value and task.options (one option per allowed model)."""
-    budget.top = max(MODELS[m]["price"] for m in models)
+    budget.top = max(MODELS[m]["price"] for m in (*models, *budget.others))
     factors = {}
     for t in tasks:
         # An oracle score sits on the same 0..3 scale as the keyword match it replaces.
@@ -1995,21 +2018,30 @@ def claude_command() -> list:
     return [exe]
 
 
-def claude_cli(args: list, timeout: float = 30) -> subprocess.CompletedProcess:
+ASKED: set = set()  # what claude_cli() is waiting for
+GIVEN_UP = threading.Event()  # the program ends, and nobody waits for its answers any more
+
+
+def claude_cli(args: list, login: Login, timeout: float = 30) -> subprocess.CompletedProcess:
     """Ask the CLI something that costs nothing. Not from inside the repository, whose settings it would read. If the
     time is up, the error has what it has said by then."""
     with scratch_file() as out:  # a pipe would stay open for as long as anything runs that it has started
         def said() -> str:
             out.seek(0)
             return out.read().decode("utf-8", errors="replace")
-        p = subprocess.Popen([*claude_command(), *args], cwd=Path.home(), stdin=subprocess.DEVNULL, stdout=out,
+        command, env = [*claude_command(), *args], login.environment()
+        if GIVEN_UP.is_set():
+            raise InterruptedError
+        p = subprocess.Popen(command, cwd=Path.home(), env=env, stdin=subprocess.DEVNULL, stdout=out,
                              stderr=subprocess.DEVNULL, **OWN_GROUP)
+        ASKED.add(p)
         try:
             p.wait(timeout)
         except subprocess.TimeoutExpired as e:
             e.output = said()
             raise
         finally:  # also after a Ctrl-C, which it does not get
+            ASKED.discard(p)
             if p.poll() is None:
                 signal_all(p, "SIGKILL")
                 with contextlib.suppress(subprocess.TimeoutExpired):
@@ -2020,52 +2052,84 @@ def claude_cli(args: list, timeout: float = 30) -> subprocess.CompletedProcess:
 PER_TOKEN = "billed per token"  # what preflight() says about an account that has no limits which reset
 
 
-def logged_in(*options: str) -> dict:
+def logged_in(login: Login, *options: str) -> dict:
     """What `claude auth status` says, or nothing if that is no usable answer. It also names the user and their
     organization: never print it whole."""
     named = [word for word in extra_args() if word.startswith("--settings=")]  # those can name another payer
     try:
-        auth = json.loads(claude_cli([*options, *named, "auth", "status"]).stdout)
+        auth = json.loads(claude_cli([*options, *named, "auth", "status"], login).stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return {}
     return auth if isinstance(auth, dict) else {}
 
 
-def preflight() -> tuple[str, str]:
+def instead_of_a_login(auth: dict) -> tuple[str, str]:
+    """(what pays if no login does, how the plan and the question name that). All of this comes before a login, or
+    takes its place once that has ended."""
+    kind, source, unused = auth.get("authMethod"), auth.get("apiKeySource"), "Your Claude plan is not used"
+    if kind in ("api_key", "api_key_helper"):
+        return f"the key from {source}" if source else "an API key", (
+            f"an API account, {PER_TOKEN}{f' (key from {source})' if source else ''}. {unused}"
+            + "; to use it, unset the key" * (source == "ANTHROPIC_API_KEY"))
+    if kind == "third_party":
+        cloud = f"your {auth.get('apiProvider')} account"
+        return cloud, f"{cloud}, {PER_TOKEN}. {unused}"
+    if kind != "oauth_token":
+        return f"something that `claude` calls {kind}", f"unknown (`claude` calls it {kind})"
+    for name in "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN":  # a plan can be behind that
+        if os.environ.get(name):
+            return f"the token in {name}", f"the account behind the token in {name}"
+    what = "a token from an Anthropic profile or from settings"
+    return what, (f"the account behind {what}, probably {PER_TOKEN}. {unused}; to use it, take that token out of the "
+                  "settings, or run `claude` and log in with /login")
+
+
+def preflight(login: Login) -> tuple[str, str]:
     """(who pays for the jobs, why no job could start). Asks the CLI free questions."""
+    needed, table, unsure = MIN_CLAUDE, "", ("unknown (`claude auth status` gave no usable answer)", "")
+    if login.name:
+        needed, table = MIN_NAMED, f"[login.{login.name}]"
+        unsure = "", f"`claude auth status` gave no usable answer about {table}, so nobody knows who would pay"
+        nobody = (f"nobody is logged in for {table}. To do so, run `claude` once with"
+                  + ("out CLAUDE_CONFIG_DIR" if login.usual else f" CLAUDE_CONFIG_DIR={in_a_command(login.folder)}"))
+        if not os.path.isdir(login.folder):  # `claude` would make it
+            return "", nobody
     try:
-        version = claude_cli(["--version"]).stdout
+        version = claude_cli(["--version"], login).stdout
     except FileNotFoundError as e:
         return "", str(e)
     except (OSError, subprocess.TimeoutExpired):
-        return "unknown (`claude` gave no usable answer)", ""
+        return unsure
     found = tuple(int(n) for n in re.findall(r"\d+", version)[:3])
-    if found < MIN_CLAUDE:
-        return "", (f"Claude Code {'.'.join(map(str, MIN_CLAUDE))} or later is needed, "
+    if found < needed:
+        return "", (f"Claude Code {'.'.join(map(str, needed))} or later is needed{f' for {table}' if table else ''}, "
                     f"this is {'.'.join(map(str, found)) or 'unknown'}: run `claude update`")
-    auth = logged_in("--restricted")  # as each job, which does not read the settings that the user has for Claude Code
-    method, source, unused = auth.get("authMethod"), auth.get("apiKeySource"), "Your Claude plan is not used"
+    auth = logged_in(login, "--restricted")  # as each job: none reads the settings that the user has for Claude Code
     if not auth:
-        return "unknown (`claude auth status` gave no usable answer)", ""
+        return unsure
+    if login.name:
+        used = auth.get("configDirectory")
+        if not (used and isinstance(used, str)):
+            return "", f"`claude` does not say which folder it uses, and it has to be that of {table}"
+        if not same_folder(Path(used), login.folder):  # a script of that name can do that
+            return "", f"`claude` uses {one_line(used)} here, and not the folder of {table}"
+        if not auth.get("loggedIn"):
+            return "", nobody
     if not auth.get("loggedIn"):
         return "", ("`claude` is only logged in by your own settings of it (`env` or `apiKeyHelper`), and no job reads "
                     "those. Set the same in the environment, or give the jobs a file with it: "
-                    "LASTSTAND_CLAUDE_ARGS='--settings ~/FILE'" if logged_in().get("loggedIn") else
+                    "LASTSTAND_CLAUDE_ARGS='--settings ~/FILE'" if logged_in(login).get("loggedIn") else
                     "claude is not logged in: run `claude` once to log in")
-    if method == "claude.ai":
-        return f"your Claude {auth.get('subscriptionType') or ''} plan".replace("  ", " "), ""
-    if method in ("api_key", "api_key_helper"):
-        return (f"an API account, {PER_TOKEN}{f' (key from {source})' if source else ''}. {unused}"
-                + "; to use it, unset the key" * (source == "ANTHROPIC_API_KEY")), ""
-    if method == "third_party":
-        return f"your {auth.get('apiProvider')} account, {PER_TOKEN}. {unused}", ""
-    if method != "oauth_token":
-        return f"unknown (`claude` calls it {method})", ""
-    for name in "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN":  # a plan can be behind that
-        if os.environ.get(name):
-            return f"the account behind the token in {name}", ""
-    return (f"the account behind a token from an Anthropic profile or from settings, probably {PER_TOKEN}. {unused}; "
-            "to use it, take that token out of the settings, or run `claude` and log in with /login"), ""
+    if auth.get("authMethod") == "claude.ai":
+        plan = f"your Claude {auth.get('subscriptionType') or ''} plan".replace("  ", " ")
+        return plan + f" ({login.name})" * bool(login.name), ""
+    what, payer = instead_of_a_login(auth)
+    return ("", f"{what} would pay, and not a plan. [login.NAME] is only for plans") if login.name else (payer, "")
+
+
+def just_who(payer: str) -> str:
+    """Who pays, for the middle of a sentence: without what the user can do about it."""
+    return payer.partition(". ")[0]
 
 
 def at_time(then: float, now: float) -> str:
@@ -2134,7 +2198,7 @@ def read_window(row: dict) -> Window:
     return Window(kind, one_line(name + (f" ({about})" if about else "")), used, resets, model)
 
 
-def usage(payer: str) -> tuple[list, bool]:
+def usage(payer: str, login: Login) -> tuple[list, bool]:
     """The windows of the plan that pays, and whether Claude goes on beyond them, for money. ([], False) if there are
     none, or if Claude Code does not say. This asks it for what its /usage screen shows. That costs nothing, and takes
     a few seconds."""
@@ -2143,7 +2207,7 @@ def usage(payer: str) -> tuple[list, bool]:
         return windows, paid
     try:  # All versions from MIN_CLAUDE on answer this by themselves. One that took it for a prompt would stop at once
         said = claude_cli(["-p", "/usage", "--output-format", "stream-json", "--verbose", *ALONE, "--tools", "",
-                           "--max-budget-usd", "0.0001"], timeout=60).stdout
+                           "--max-budget-usd", "0.0001"], login, timeout=60).stdout
     except subprocess.TimeoutExpired as e:  # it can have answered all the same
         said = e.output or ""
     except OSError:
@@ -2178,62 +2242,448 @@ def how_full(windows: list, paid: bool, payer: str) -> list:
     return [f"  {line}" for line in lines]
 
 
-def time_to_burn(windows: list) -> str:
+def time_to_burn(*logins: list) -> str:
     """How long a run can take that spends all it can, for --deadline: until the next reset that a job can make, and 2h
-    at most, to begin with. Empty if the week is over before that, because then it would use up the next one."""
-    left = [(w.resets - time.time()) / 60 for w in shared(windows)]
-    if left and left[-1] < 15:
-        return ""
-    minutes = min([120, *(m for m in left if m >= 15)])
-    return f"{int(minutes)}m" if minutes < 120 else "2h"
+    at most, to begin with. Empty if the week is over before that, because then it would use up the next one. This takes
+    the windows of each login that pays."""
+    minutes = []
+    for windows in logins:
+        left = [(w.resets - time.time()) / 60 for w in shared(windows)]
+        if not left or left[-1] >= 15:
+            minutes += [120, *(m for m in left if m >= 15)]
+    return "" if not minutes else f"{int(min(minutes))}m" if min(minutes) < 120 else "2h"
 
 
+def once(find_out):
+    """A property that is found out once, and then kept. functools.cached_property does the same, but before Python 3.12
+    it lets only one thread in at a time, whichever object each of them asks."""
+    name = find_out.__name__
+
+    def get(self):
+        known = vars(self)
+        if name not in known:
+            known[name] = find_out(self)
+        return known[name]
+    return property(get)
+
+
+@dataclass(frozen=True)
 class Login:
-    """Who pays for the jobs, and what is left of that. Asked once, however many repositories there are."""
+    """Who pays for the jobs, and what is left of that. Asked once, however many repositories there are. One with a name
+    is a [login.NAME] of the user: Claude Code keeps it in that folder, and it pays for all that is in `repos`."""
+    name: str = ""
+    folder: Path | None = None
+    repos: tuple = ()
 
-    @functools.cached_property
+    @property
+    def usual(self) -> bool:
+        """Whether this is the folder that Claude Code takes if nobody names one."""
+        return same_folder(self.folder, Path.home() / ".claude")
+
+    def environment(self) -> dict:
+        """The variables for a `claude` that is to use this login. Some sign-ins for API accounts are kept in a folder
+        of their own, and once a login has ended, Claude Code takes one of those. So that has to be the same folder."""
+        if not self.folder:
+            return dict(os.environ)
+        named = os.environ | dict.fromkeys(("CLAUDE_CONFIG_DIR", "ANTHROPIC_CONFIG_DIR"), str(self.folder))
+        if self.usual:
+            del named["CLAUDE_CONFIG_DIR"]
+        return named
+
+    @once
     def who(self) -> tuple[str, str]:
-        return preflight()
+        return preflight(self)
 
-    @functools.cached_property
+    @once
     def windows(self) -> tuple[list, bool]:
-        return usage(self.who[0])
+        return usage(self.who[0], self) if self.who[0] else ([], False)
+
+    def about(self) -> str:
+        """Both, for the user to read."""
+        payer, problem = self.who
+        return "\n".join([f"paid by: {payer}", *how_full(*self.windows, payer)] if payer else [
+            f"paid by: nobody yet: {problem}"])
+
+    @property
+    def gone(self) -> str:
+        """If a name is wrong, another login pays for what was meant. That must not go unnoticed."""
+        missing = [folder for folder in self.repos if not os.path.exists(folder)]
+        said = f"[login.{self.name}] names what is not there: {some([*map(as_typed, missing)])}"
+        if any(map(checkout, missing)):
+            said += ". If that has moved out of a repository, name both places as long as its last commits have it"
+        return said if missing else ""
+
+
+def same_folder(one: Path, other: Path) -> bool:
+    """Whether two paths lead to the same folder, however they are spelt."""
+    if one == other:  # also if it is not there yet
+        return True
+    try:
+        first, second = os.stat(one), os.stat(other)
+    except OSError:
+        return False
+    if first.st_ino and second.st_ino:
+        return os.path.samestat(first, second)
+    return one.resolve() == other.resolve()  # not every file system gives its files numbers
+
+
+def leads_to(path: Path) -> str:
+    """The text of a link, or "" for what is none. Windows has junctions as well, and calls them something else."""
+    try:
+        text = os.readlink(path)
+    except (OSError, ValueError):
+        return ""
+    return text[4:] if WINDOWS and text[5:6] == ":" else text  # a drive can have four more characters before it there
+
+
+def first_link(path: Path) -> Path | None:
+    """The one that somebody comes to first on the way there."""
+    return next((above for above in (*reversed(path.parents), path) if leads_to(above)), None)
+
+
+def link_by_link(path: Path) -> list:
+    """This path, then the same with its first link replaced by where that leads, and so on."""
+    places = []
+    for _ in range(100):  # one can lead to itself, or further into itself. No system follows that many
+        place, rest = Path(path.anchor), list(path.parts[1:])
+        # Behind a link, `..` is the folder around the one that it leads to. For Windows, it undoes the name before it.
+        while rest and (WINDOWS or rest[0] != ".." or not leads_to(place)):
+            part = rest.pop(0)
+            place = place.parent if part == ".." else place / part
+        if not rest:
+            places.append(place)
+        if not (link := first_link(place)):
+            break
+        path = Path(link.parent, leads_to(link), place.relative_to(link), *rest)
+    return places
+
+
+def as_reached(name: str) -> list:
+    """All paths of a folder that somebody goes through who types this. The system does not remember those. But a link
+    in ~/work belongs to what is in ~/work, wherever it leads, and so does a link to that one."""
+    path = Path(name)
+    if not path.is_absolute():
+        here = Path(os.environ.get("PWD", ""))  # the shell knows. Or nobody has told it that this is another one now
+        path = (here if here.is_absolute() and same_folder(here, Path.cwd()) else Path.cwd()) / path
+    # For a shell, `cd ../lib` always undoes the name before it. If that leads to the same folder, it is a way as well.
+    short = Path(os.path.normpath(path))
+    return link_by_link(path) + (link_by_link(short) if short != path and same_folder(short, path) else [])
+
+
+def git_says(top: Path) -> list:
+    """About a folder with a `.git`: "true" if the repository is bare, and this is no copy of it. "" if git has not gone
+    further up to find it. And the folder that all checkouts of it share. Or [], if it finds none."""
+    said = fact(top, "rev-parse", "--is-bare-repository", "--show-prefix", "--git-common-dir")
+    return said.split("\n", 2) if said else []
+
+
+def is_bare(common: Path) -> bool:
+    return fact(common, f"--git-dir={common}", "config", "--type=bool", "core.bare") == "true"
+
+
+def only_copies(common: Path) -> bool:
+    """Whether a repository only has files in its copies. If a bare one has an index, there were files next to it, and
+    they can still be there: some programs say by mistake that it is bare."""
+    return is_bare(common) and not os.path.exists(common / "index")
+
+
+def is_main(top: Path, common: Path) -> bool:
+    """Whether git has all about this checkout right in that folder. What it knows about a copy is further down."""
+    return same_folder(Path(top, fact(top, "rev-parse", "--git-dir")), common)
+
+
+def around_bare(top: Path) -> bool:
+    """Whether the `.git` in there is such a repository, or leads to one. Then what else is next to it is not from
+    there. A setting can make git take each copy for a bare one as well."""
+    said = git_says(top)
+    return said[:1] == ["true"] and only_copies(common := Path(top, said[2]).resolve()) and is_main(top, common)
+
+
+def checkout(folder: Path) -> Path | None:
+    """The closest folder at or above this one that is a checkout. git itself looks no further than to the end of a
+    disk, nor beyond what GIT_CEILING_DIRECTORIES names."""
+    return next((above for above in (folder, *folder.parents)
+                 if os.path.lexists(above / ".git") and not around_bare(above)), None)
+
+
+def git_folder(top: Path) -> Path:
+    """The one that all checkouts of this repository share. If git cannot say which that is, this is no folder without
+    git: it could be a copy of any repository."""
+    if not (said := git_says(top)):
+        try:
+            said = [git(top, "rev-parse", "--git-common-dir", check=True)]
+        except RuntimeError as e:
+            raise RuntimeError(f"nobody can tell whose code is in {as_typed(top)}: {e}") from None
+    return Path(top, said[-1]).resolve()
+
+
+def from_elsewhere(top: Path) -> bool:
+    """Whether the `.git` in there leads to another folder. A repository that has it as a folder is at home there."""
+    return os.path.isfile(top / ".git") or bool(leads_to(top / ".git"))
+
+
+def main_checkout(top: Path) -> Path:
+    """That of the repository which this checkout belongs to. It can be this one. If it is bare, its folder."""
+    common = git_folder(top)
+    around = common.parent
+    if fact(top, "rev-parse", "--show-prefix"):  # git has gone further up, to another repository
+        raise RuntimeError(f"nobody can tell whose code is in {as_typed(top)}: its .git leads to nowhere")
+    # A submodule has its git folder in that of the project around it. Asked in a copy, git may not say where it is.
+    if place := fact(common, f"--git-dir={common}", "config", "core.worktree"):
+        return Path(common, place).resolve()
+    if only_copies(common):
+        return common
+    if common.name == ".git":  # or somebody only keeps that there. Then hardly any of the files are next to it
+        said = fact(around, "ls-files", "-t", "-c", "-d", "-m", "-z").split("\0")[:-1]
+        # H should be there, and so should M, which waits for a merge. R is gone. C is changed, or gone as well.
+        should, gone, changed = ({entry[2:] for entry in said if entry[0] in tags} for tags in ("HM", "R", "C"))
+        if should - changed or not gone and len(should) != 1:  # one name alone can be the same by chance
+            return around
+    elif os.path.lexists(around / ".git") and same_folder(Path(around, *git_says(around)[2:]), common):
+        return around  # the `.git` next to it leads there
+    if is_bare(common):
+        return common
+    if is_main(top, common):
+        return top
+    raise RuntimeError(f"nobody can tell where the repository is that {as_typed(top)} comes from: git only knows that "
+                       f"it keeps {as_typed(common)}. Run laststand in the repository itself")
+
+
+def at_home(*paths: Path) -> list:
+    """These folders, and where the code in them is at home. A folder in a copy made with `git worktree` is that in the
+    main checkout of the repository. A submodule is a part of its project, so in a copy of that, it is where the project
+    has it. So is another repository whose git folder is not in there. One that has it is at home where it is."""
+    places = list(dict.fromkeys(paths))
+    for place in places:  # it grows
+        if len(places) > 40:
+            raise RuntimeError(f"nobody can tell where {as_typed(paths[-1])} comes from: one repository leads to "
+                               "another one, and that one back")
+        start = link.parent if (link := first_link(place)) else place  # what is behind a link has a path of its own
+        for top in (above for above in (start, *start.parents) if os.path.lexists(above / ".git")):
+            common = git_folder(top)
+            if any(same_folder(above, common) for above in (place, *place.parents) if top in above.parents):
+                break  # it is in the bare repository that is in here, and that is at home there
+            if around_bare(top):
+                continue
+            if same_folder(common.parent, top):
+                break  # it has its git folder in there
+            if not from_elsewhere(top):
+                continue  # it is an empty folder, for example, and git has looked further up as well
+            main = main_checkout(top)
+            if not same_folder(main, top):  # a bare repository has no files. What is right in there can be other copies
+                places += {main if same_folder(main, common) else main / place.relative_to(top)} - {*places}
+                break
+    return places
+
+
+def login_of(place: Path, logins: list) -> Login | None:
+    """That of the closest folder at or above this one which the user has named."""
+    return next((login for above in (place, *place.parents) for login in logins for folder in login.repos
+                 if same_folder(above, folder)), None)
+
+
+def login_for(root: Path, logins: list, paths=(), copied: bool = True) -> Login:
+    """The one login that pays for this folder: that of the closest one that the user has named, or else the first. What
+    counts is all that the sessions see: the whole repository if they get a copy of it, and else what is in this folder.
+    The same code can have several places, and all of them count: the `paths` that lead there, and where it is at home.
+    If those have different logins, or a part of the code has another one, that is a RuntimeError."""
+    if not any(login.repos for login in logins):
+        return logins[0]
+    whole = folders_above(root)[-1] if copied else root
+    depth = len(root.relative_to(whole).parts)
+
+    def for_all(path: Path) -> Path:
+        """The folder that has all of it, as somebody gets there. But a link to a part of it says where that link is."""
+        above = ((path, *path.parents)[depth:] or [path])[0]
+        return above if same_folder(above, whole) else path
+    ways, found = [for_all(path) for path in paths], {}
+    for place in at_home(*ways, whole):
+        if login := login_of(place, logins):
+            found.setdefault(login, place)
+    if len(found) > 1:
+        raise RuntimeError("two logins could pay for it: " + ", and ".join(
+            f"[login.{login.name}] for {as_typed(place)}" for login, place in found.items())
+            + ". It is the same code, so both would have to be the same one")
+    top = checkout(root)  # its git folder has all of the code as well, and can be anywhere
+    kept = [git_folder(top)] if top else []
+    # Who only gets there by a link to a part has named no more than what that link is in. So what is named for the same
+    # login in there is only a part as well.
+    ways = [way for way in ways if same_folder(way, whole)]
+    own = next(filter(None, (login_of(place, logins) for place in at_home(*ways, whole) + kept)), logins[0])
+    login = next(iter(found), own)
+    if not copied:
+        all_have(login, root, logins, paths)
+        return login
+    parts = named_parts(root, login if login == own else None, logins)
+    names = [one_spelling(name) for name in seen_by_jobs(whole)] if parts else []
+    for part, (other, folder) in parts.items():
+        if any(f"{name}/".startswith(f"{one_spelling(part)}/") for name in names):
+            raise RuntimeError(f"[login.{other.name}] names {as_typed(folder)}, and that is only a part of this "
+                               "repository. The sessions see all of it, so name all of it")
+    return login
+
+
+def named_by_others(login: Login | None, logins: list) -> list:
+    """All that the user has named for other logins than this one: (that login, folder)."""
+    return [(other, folder) for other in logins if other != login for folder in other.repos]
+
+
+def named_parts(root: Path, login: Login | None, logins: list) -> dict:
+    """What the user has named for other logins than this one in this repository: name of a folder in there -> (login,
+    the same as it is named). It counts in whichever checkout of the repository that is. It may be gone by now."""
+    if not (named := named_by_others(login, logins)):
+        return {}
+    whole, found = folders_above(root)[-1], {}
+    homes, common = at_home(whole), git_folder(whole)
+    listed = [Path(line[9:]) for line in fact(whole, "worktree", "list", "--porcelain").splitlines()
+              if line.startswith("worktree ")]
+
+    def is_one(top: Path) -> bool:
+        """Whether this is a checkout of the same repository. It knows that itself, wherever it is by now. If it is not
+        there, or if the repository has moved, git still knows where it was. It lists a bare repository as well."""
+        if os.path.lexists(top / ".git") and git_says(top)[1:2] == [""]:  # or git has found another one further up
+            return same_folder(git_folder(top), common) and not around_bare(top)
+        return any(same_folder(top, place) for place in listed)
+    for other, folder in named:
+        for part in as_reached(str(folder)):  # a link can be where it was before somebody has moved it out
+            for above in part.parents:
+                if (any(same_folder(above, top) for top in homes) or is_one(above)) and not same_folder(above, common):
+                    found.setdefault(part.relative_to(above).as_posix(), (other, folder))
+    return found
+
+
+def one_spelling(name: str) -> str:
+    """Some disks take upper and lower case for the same, and some write an accent as a character of its own."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def seen_by_jobs(top: Path) -> list:
+    """All files of a checkout that a session can get to see, as git names them: those of the last commit, because it
+    has a copy of that, and those which are only in the index or new, because a review gets what has changed since. A
+    submodule or a link is no more than a name for it, and so is another repository in there."""
+    entries = [entry for args in (("ls-tree", "-r", "-z", "HEAD"), ("ls-files", "--stage", "-z"))
+               for entry in git(top, *args, check=True).split("\0")]
+    names = [entry.partition("\t")[2] for entry in entries if not entry.startswith(("160000 ", "120000 "))]
+    if shows_new_files(top):
+        names += [name for name in git(top, "ls-files", "--others", "--exclude-standard", "-z", check=True).split("\0")
+                  if not (name.endswith("/") or leads_to(top / name))]
+    return [name for name in names if name]
+
+
+def all_have(login: Login, root: Path, logins: list, paths) -> None:
+    """A RuntimeError if anything in this folder has another login."""
+    why = (f"only a part of {as_typed(root)}. Jobs would work right in there, because git knows no commit of it, and "
+           "see all of it")
+
+    def is_not_in_here(place: Path, other: Login, folder: Path) -> None:
+        """Without a file, there is no code. And what is behind a link is not in here: no job gets there."""
+        there = Path(os.path.realpath(place))
+        if any(same_folder(above, root) for above in there.parents) and (
+                os.path.isfile(there) or any(files for *_, files in os.walk(there))):
+            copy = "" if place == folder else f"which {as_typed(place)} is a copy of, "
+            raise RuntimeError(f"[login.{other.name}] names {as_typed(folder)}, {copy}and that is {why}. Name all of "
+                               "it, or run laststand for each project in there")
+
+    def has_no_part(place: Path) -> None:
+        """Of what is named in another copy of this repository. git may ignore that here, but it is on the disk."""
+        for part, (other, folder) in named_parts(place, login, logins).items():
+            is_not_in_here(folders_above(place)[-1] / part, other, folder)
+    for other, folder in named_by_others(login, logins):
+        is_not_in_here(folder, other, folder)
+    if top := checkout(root):  # if this is next to a bare repository, git would tell us about that one in here
+        has_no_part(top)
+    for place, folders, files in os.walk(root):
+        inside, repository = Path(place), ".git" in files or ".git" in folders
+        folders[:] = [name for name in folders if name != ".git" and not leads_to(inside / name)]  # or a junction
+        if not repository or inside == root:
+            continue
+        elsewhere = from_elsewhere(inside)
+        if not elsewhere and not os.path.isdir(inside / ".git" / "worktrees") or around_bare(inside):
+            continue  # it is at home here, and there are no copies of it. Or only those have files
+        if elsewhere:
+            other = login_for(inside, logins, [path / inside.relative_to(root) for path in paths])
+            if other != login:
+                whose = f"[login.{other.name}]" if other.name else "your normal login"
+                raise RuntimeError(f"{whose} pays for {as_typed(inside)}, and that is {why}. Run laststand for each "
+                                   "project in there")
+        has_no_part(inside)
 
 
 class NoStart(RuntimeError):
-    """Why no job can start, whatever the repository."""
+    """Why this login cannot pay for any job, whatever the repository."""
+
+
+def what_fits(windows: list, where: str) -> tuple[str, str]:
+    """What to do with what is left of a plan, and the command for that."""
+    limits, now, end = shared(windows), time.time(), time_to_burn(windows)
+    short, asks = [w for w in limits if w.forecast(now) > 99], "It shows you the plan first, and asks:"
+    if any(w.used >= 100 for w in limits):
+        return ("Until that resets, laststand starts no job. It is free to see what a budget buys:",
+                "laststand plan -b 2M --no-smart")
+    # What a session leaves over can still be used later in the week, unless the week will leave something over as well
+    if limits and not short and limits[-1].forecast(now) <= 99 and end:
+        return (f"{where}, this uses some of what would be lost. {asks}",
+                f"laststand run -b 2M --mode burn --deadline {end}")
+    if short:
+        where = f"There is nothing to spare before the {short[-1].name.split(' (')[0].lower()} resets. {where}"
+    return f"{where}, this spends little, on what is worth most. {asks}", "laststand run -b 500k --mode conserve"
+
+
+def ask(logins: list) -> None:
+    """Find out about all of them at the same time, because each takes seconds to answer. Ctrl-C only gets through to
+    this thread. So the first one has its turn here, as if there were no others, and the wait for them is in steps."""
+    waiting = set(logins[1:])  # no join(): before Python 3.13, a thread counts as ended if Ctrl-C hits that
+
+    def about(login: Login) -> None:
+        try:
+            login.about()
+        finally:
+            waiting.discard(login)
+    try:
+        for login in logins[1:]:
+            threading.Thread(target=about, args=[login], daemon=True).start()
+        logins[0].about()
+        while waiting:
+            time.sleep(0.05)
+    except KeyboardInterrupt:  # those threads end with the program, but not what they wait for
+        GIVEN_UP.set()
+        end = time.monotonic() + 2  # one of them can be about to start something
+        while waiting and time.monotonic() < end:
+            for p in list(ASKED):
+                signal_all(p, "SIGKILL")
+            time.sleep(0.05)
+        raise
 
 
 def status() -> dict:
-    """Who pays, how much of the plan is used, and what fits that."""
-    payer, problem = preflight()
-    if problem:
-        raise RuntimeError(problem)
-    say(f"paid by: {payer}")
-    windows, paid = usage(payer)
-    for line in how_full(windows, paid, payer):
-        say(line)
-    limits, now, end = shared(windows), time.time(), time_to_burn(windows)
-    short = [w for w in limits if w.forecast(now) > 99]
-    how = "run -b 500k --mode conserve"
-    what = "In the folder of a project, this {}. It shows you the plan first, and asks:"
-    if any(w.used >= 100 for w in limits):
-        what = "Until that resets, laststand starts no job. It is free to see what a budget buys:"
-        how = "plan -b 2M --no-smart"
-    elif short:
-        what = (f"There is nothing to spare before the {short[-1].name.split(' (')[0].lower()} resets. "
-                + what.format("spends little, on what is worth most"))
-    # What a session leaves over can still be used later in the week, unless the week will leave something over as well
-    elif limits and limits[-1].forecast(now) <= 99 and end:
-        what, how = what.format("uses some of what would be lost"), f"run -b 2M --mode burn --deadline {end}"
-    else:
-        what = what.format("spends little, on what is worth most")
-    say(f"\n{what}\n\n  laststand {how}\n")
-    if limits:
+    """Who pays, how much of the plan is used, and what fits that. With several logins, the one comes first whose week
+    ends first."""
+    logins, found = own_logins(), {}
+    extra_args()  # a mistake in there would end each of the threads
+    ask(logins)
+    if all(login.who[1] for login in logins):
+        raise RuntimeError("\n".join(dict.fromkeys(login.who[1] for login in logins)))
+    limits = {login: shared(login.windows[0]) for login in logins}
+    for login in sorted(logins, key=lambda login: limits[login][-1].resets if limits[login] else math.inf):
+        (payer, problem), (windows, paid), what, how = login.who, login.windows, "", ""
+        normal = login is logins[0]
+        if not (normal or login.repos):
+            what = f"Nothing uses this login yet. Name your repositories in [login.{login.name}]"
+        elif payer:
+            what, how = what_fits(windows, f"In a repository of [login.{login.name}]" if not normal else
+                                  "In any other repository" if len(logins) > 1 else "In the folder of a project")
+        for part in login.about(), f"  {login.gone}" * bool(login.gone), f"\n{what}" * bool(what), f"\n  {how}":
+            if part.strip():
+                say(part)
+        say()
+        found[login] = dict(paid_by=payer, problem=problem, paid_usage=paid, next=how, windows=[
+            dict(name=w.name, kind=w.kind, model=w.model, used=w.used, resets=w.resets if w.resets < math.inf else None)
+            for w in windows])
+    if any(limits.values()):
         say("Claude does not say how many tokens you have left. So begin small, and look here again afterwards.")
-    return dict(version=VERSION, paid_by=payer, paid_usage=paid, next=f"laststand {how}", windows=[
-        dict(name=w.name, kind=w.kind, model=w.model, used=w.used, resets=w.resets if w.resets < math.inf else None)
-        for w in windows])
+    return dict(version=VERSION, **found[logins[0]], logins=[
+        dict(name=login.name, repos=[str(folder) for folder in login.repos], **found[login])
+        for login in logins if login.name])
 
 
 def extra_args() -> list:
@@ -2247,7 +2697,7 @@ def extra_args() -> list:
     for word in words:
         option, _, value = word.partition("=")
         if option == "--settings":
-            value = value or next(words, "")
+            value = (value or next(words, "")).lstrip()
             if not value.startswith("{"):  # or it is the settings themselves
                 value = os.path.expanduser(value)
                 if not (Path(value).is_absolute() and os.path.isfile(value)):
@@ -2259,7 +2709,7 @@ def extra_args() -> list:
 
 
 def run_claude(prompt: str, cwd, model: str, write: bool, max_usd: float, timeout: float,
-               tools: str | None = None, live: Live | None = None) -> Result:
+               tools: str | None = None, live: Live | None = None, *, login: Login) -> Result:
     """Run one isolated session, and follow it. It ends by itself, after `timeout` seconds, or at a cap:
     after each response the CLI checks `max_usd`, and `live` its own cap in tokens."""
     if tools is None:
@@ -2274,9 +2724,9 @@ def run_claude(prompt: str, cwd, model: str, write: bool, max_usd: float, timeou
     watchdog = threading.Timer(max(1.0, timeout), live.stop, [f"timeout after {timeout:.0f} s"])
     try:
         with scratch_file() as log:
-            with subprocess.Popen([*claude_command(), *args], cwd=str(cwd), stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, stderr=log, encoding="utf-8", errors="replace",
-                                  **OWN_GROUP) as p:
+            with subprocess.Popen([*claude_command(), *args], cwd=str(cwd), env=login.environment(),
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, encoding="utf-8",
+                                  errors="replace", **OWN_GROUP) as p:
                 live.attach(p)
                 watchdog.start()
                 # The prompt goes in on stdin: no argv length limit, and text that looks like
@@ -2324,7 +2774,7 @@ def run_mock(task: Task, opt: Option, share: float) -> Result:
 # ----------------------------------------------------------------- LLM oracle (--smart)
 
 def smart_score(s: RepoScan, tasks: list, goal: str, budget: Budget, calib: Calibration,
-                model: str, runner=run_claude, allow_write: bool = True, live: Live | None = None) -> str:
+                model: str, runner, allow_write: bool = True, live: Live | None = None) -> str:
     """One cheap call that scores every job against the goal and may propose
     extra jobs. Its spend is charged to the budget. Nothing is applied unless the
     whole answer is valid. Returns a status note."""
@@ -2962,10 +3412,12 @@ class Run:
     def __init__(self, s: RepoScan, tasks: list, budget: Budget, calib: Calibration, goal: str, models: list,
                  mode: str = "burn", executor: str = "claude", deadline: float | None = None,
                  task_timeout: float = 900, say=say, approved: dict | None = None, workers: int = 1,
-                 max_commits: int = MAX_COMMITS):
-        """`approved` (job id -> model tiers) is what the user saw and agreed to. Nothing else runs."""
+                 max_commits: int = MAX_COMMITS, login: Login | None = None):
+        """`approved` (job id -> model tiers) is what the user saw and agreed to. Nothing else runs. Without a `login`,
+        no session can start."""
         self.s, self.budget, self.calib, self.goal, self.models, self.mode = s, budget, calib, goal, models, mode
         self.mock, self.deadline, self.task_timeout = executor == "mock", deadline, task_timeout
+        self.login = login
         self.say, self.workers, self.root, self.state = say, workers, Path(s.root), state_dir(s.root)
         (self.state / "out").mkdir(parents=True, exist_ok=True)
         first = time.strftime("%Y%m%d-%H%M%S")  # a second run can start within the same second
@@ -3198,7 +3650,7 @@ class Run:
                 live = Live(share * opt.tokens)
                 cap_usd = live.max_tokens * MODELS[opt.model]["price"] * OUTPUT / 1e6
             session = functools.partial(run_claude, task.prompt, copy.folder if copy else self.root, opt.model,
-                                        task.write, cap_usd, timeout, live=live)
+                                        task.write, cap_usd, timeout, live=live, login=self.login)
         job = Job(len(self.log), task, opt, cap, entry, live, copy)
         self.running.append(job)
         job.future = self.pool.submit(session)
@@ -3567,6 +4019,7 @@ class Run:
         """All that there is to know about it, for the report and for the next run."""
         budget = self.budget
         return dict(version=VERSION, stamp=self.stamp, repo=str(self.root), folder=self.past.here, mock=self.mock,
+                    paid_by=self.login.who[0] if self.login else NOBODY,
                     began=self.began, base=self.s.base, tip=self.tip, left=self.left, goal=self.goal, mode=self.mode,
                     unit=budget.unit, budget=budget.total, spent=round(budget.spent, 4),
                     counting=budget.counting(self.models), stop=stop, notes=self.notes, exit=code, branch=self.branch,
@@ -3585,6 +4038,7 @@ class Run:
 
 
 UNFINISHED = "still running"  # why a run is over, in the record that a killed one leaves
+NOBODY = "nobody, this is a mock run"  # who has paid for it
 AFTER_RUN = 300  # so many seconds the command may take that starts when a run is over
 
 
@@ -3698,12 +4152,12 @@ def render_report(r: dict, budget: Budget) -> str:
     used = r["spent"] / r["budget"] if r["budget"] else 0
     lines = [f"# laststand report {r['stamp']}", "", f"**{counts(r['jobs'])}.**{legend(r)}", "",
              f"- repository: {as_code(r['repo'])}", f"- goal: {as_code(r['goal']) or '(repo health)'}",
-             f"- mode: {r['mode']}",
+             f"- mode: {r['mode']}", f"- paid by: {as_code(r['paid_by'])}",
              f"- spent: {budget.fmt(r['spent'])} of {budget.fmt(r['budget'])} ({used:.0%})",
              "- still running, or killed" if r["stop"] == UNFINISHED else f"- ended: {as_code(r['stop'])}",
              *(f"- note: {as_code(note)}" for note in r["notes"])]
     if r["counting"]:
-        lines.insert(8, f"- {r['counting']}")
+        lines.insert(9, f"- {r['counting']}")
     if r["branch"]:
         lines.append(f"- changes: branch `{r['branch']}` (see them: `git diff HEAD...{r['branch']}`)")
     if review := final_review(r):
@@ -3847,6 +4301,24 @@ def some_patterns(value) -> list:
     return patterns
 
 
+def a_folder(value) -> Path:
+    """One that is the same wherever somebody types."""
+    try:
+        path = Path(a_line(value)).expanduser()
+    except RuntimeError as e:  # nobody knows where that is
+        raise ValueError(str(e)) from None
+    if not path.is_absolute():
+        raise ValueError(f'"{short(value)}" has to begin with {"a drive" if WINDOWS else "/"} or ~. Or it would be '
+                         "another folder each time")
+    return path
+
+
+def some_folders(value) -> tuple:
+    if not isinstance(value, list):
+        raise TypeError
+    return tuple(a_folder(folder) for folder in value)
+
+
 def some_endings(value) -> list:
     endings = [f".{word.removeprefix('.').lower()}" for word in a_list(value)]
     if not all(re.fullmatch(r"\.[\w+-]+", ending) for ending in endings):
@@ -3905,7 +4377,11 @@ JOB = {
     "per-token": ("a number from 0 to 1,000", lambda value: a_measure(value, 1000)),
 }
 SOURCES = {"files": "path", "items": "1", "each": "1"}  # where jobs come from, and what is in the braces for each
-TABLES = ("settings", "job", "mode", "model")
+TABLES = ("settings", "job", "mode", "model", "login")
+LOGIN = {
+    "folder": ("a folder, such as ~/.claude-work", a_folder),
+    "repos": ('a list of folders, such as ["~/work"]', some_folders),
+}
 MODEL = {"price": "dollars for a million input tokens, from 0.001 to 1,000,000",
          "quality": "a number from 0.001 to 1,000,000, such as 0.6 for haiku and 1 for opus"}
 MODEL_NAME = re.compile(r"[a-z0-9][\w.:/@-]{0,199}(\[1m\])?", re.I | re.A)  # it goes to a command line
@@ -3918,8 +4394,8 @@ def as_typed(path: Path) -> str:
 
 
 def in_a_command(path: Path) -> str:
-    """A path that can be copied into a command for git. The user has to fill it in if not all of it can be seen, or if
-    the shells on Windows may not agree on what it means."""
+    """A path that can be copied into a command. The user has to fill it in if not all of it can be seen, or if the
+    shells on Windows may not agree on what it means."""
     if one_line(str(path)) != str(path):
         return "FOLDER"
     typed = path.as_posix() if WINDOWS else as_typed(path)
@@ -3941,7 +4417,9 @@ def not_here(name: str) -> str:
 
 def read_file(path: Path, name: str, own: bool) -> dict:
     """The tables of a settings file. A mistake in one ends the program: it could be in what is off limits."""
-    if not os.path.lexists(path):
+    try:
+        os.lstat(path)  # whether it is there. If nobody may look, that is an error as well
+    except (FileNotFoundError, NotADirectoryError):
         return {}
     try:
         if not path.is_file():  # reading a pipe would never end
@@ -3963,6 +4441,8 @@ def read_file(path: Path, name: str, own: bool) -> dict:
             if not isinstance(content, dict) or table != "settings" and not all(
                     isinstance(entry, dict) for entry in content.values()):
                 raise ValueError(f"{table} has to be a table: {form}")
+    except UnicodeDecodeError:  # such as what `>` writes in Windows PowerShell
+        raise RuntimeError(f"{name}: it has to be text in UTF-8") from None
     except (ValueError, RecursionError) as e:
         raise RuntimeError(f"{name}: {one_line(str(e))}") from None
     return tables
@@ -4010,6 +4490,52 @@ def read_model(label: str, name: str, table: dict) -> dict:
         if key not in model:
             raise RuntimeError(f"{label} needs a {key}: {takes}")
     return model
+
+
+def read_logins(tables: dict) -> list:
+    """The normal login of Claude Code, and then the others that the user has named. The normal one can have a name as
+    well. But no login has two: one of them would go on after the other one has come to its limit."""
+    logins, here = [Login()], Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    for name, table in tables.items():
+        label = f"{own_file()}: [login.{short(name)}]"
+        if not re.fullmatch(r"[\w-]{1,31}", name):
+            raise RuntimeError(f"{label}: the name can only have letters, digits, - and _, and 31 of them at most")
+        for key in (*table, *LOGIN):
+            if key not in LOGIN:
+                raise RuntimeError(f"{label} {short(key)}: there is no such key. {closest(key, LOGIN)}")
+            if key not in table:
+                raise RuntimeError(f"{label} has no {key}. That takes {LOGIN[key][0]}")
+        login = Login(name, **{key: read_value(f"{label} ", key, value, LOGIN) for key, value in table.items()})
+        for folder, other in itertools.product(login.repos, logins):
+            if any(same_folder(folder, named) for named in other.repos):
+                raise RuntimeError(f"{label} repos: {as_typed(folder)} is there for [login.{other.name}] as well. Only "
+                                   "one login can pay for it")
+        for other in logins:
+            if other.folder and same_folder(login.folder, other.folder):
+                raise RuntimeError(f"{label} folder: {as_typed(login.folder)} is there for [login.{other.name}] as "
+                                   "well. Name all of its repositories in one table")
+        if same_folder(login.folder, here):
+            logins[0] = login
+        else:
+            logins.append(login)
+    return logins
+
+
+def login_tables() -> dict:
+    """Only the logins of the user's own file, for what goes without its other settings. Who pays is not one of them:
+    code that has a login of its own must not go through another one because of an option, or of a mistake."""
+    file = HOME / "config.toml"
+    try:
+        return read_file(file, own_file(), own=True).get("login", {})
+    except RuntimeError:
+        with contextlib.suppress(OSError, UnicodeDecodeError):
+            if file.is_file() and not re.search("(?i)login|\0", file.read_text(encoding="utf-8")):
+                return {}  # it is about something else
+        raise
+
+
+def own_logins() -> list:
+    return read_logins(login_tables())
 
 
 def read_job(label: str, name: str, table: dict, folder: str = "") -> dict:
@@ -4123,7 +4649,9 @@ def settings(typed: dict, root: Path, ask=None) -> argparse.Namespace:
     start_over()
     built_in, nothing = BUILT_IN["settings"], dict.fromkeys(TABLES, {})
     own, theirs, folder, their_file, above = nothing, nothing, root, "", ""
-    if not typed.get("no_config"):
+    if typed.get("no_config"):
+        own = nothing | {"login": login_tables()}
+    else:
         own = nothing | read_file(HOME / "config.toml", own_file(), own=True)
         folder = next((f for f in folders_above(root) if os.path.lexists(f / "laststand.toml")), root)
         their_file = os.path.relpath(folder / "laststand.toml", root)
@@ -4131,7 +4659,7 @@ def settings(typed: dict, root: Path, ask=None) -> argparse.Namespace:
         above = fact(folder, "rev-parse", "--show-prefix") if any(theirs.values()) else ""
     for model, table in own["model"].items():
         MODELS[model] = read_model(f"{own_file()}: [model.{short(model)}]", model, table)
-    changes = {}
+    logins, changes = read_logins(own["login"]), {}
     for name, table in own["job"].items():
         label = f"{own_file()}: [job.{short(name)}]"
         changes[name] = read_job(label, name, table)
@@ -4218,7 +4746,7 @@ def settings(typed: dict, root: Path, ask=None) -> argparse.Namespace:
                             *(f"[job.{name}]" for name in own["job"]
                               if waits or name not in theirs["job"] or name in BUILT_IN["job"])]))
     files = ", ".join(f"{file} ({', '.join(what)})" for file, what in listed if what)
-    rest = dict(task=[], write_task=[], yes=False, again=False, why=False, executor="claude",
+    rest = dict(task=[], write_task=[], yes=False, again=False, why=False, executor="claude", logins=logins, paths={},
                 commits_in_all=without_them.get("max-commits", found["max-commits"]))
     waits = f"{', '.join(waits)} of {their_file}" if waits else ""
     return argparse.Namespace(files=files, waits=waits, **rest | typed | {option.replace("-", "_"): value or []
@@ -4620,7 +5148,8 @@ def command_line() -> argparse.ArgumentParser:
         p.add_argument("--again", action="store_true",
                        help="offer all jobs, also those that were done before, or whose work waits for your review")
         p.add_argument("--no-config", action="store_true",
-                       help="read neither the laststand.toml of the repository nor your own config.toml")
+                       help="go without the laststand.toml of the repository and your own config.toml. Only the logins "
+                            "in there still count")
         p.add_argument("--json", action="store_true", help=machine)
         if name == "scan":
             continue
@@ -4733,26 +5262,27 @@ def main(argv=None) -> int:
     # The CLI can be a script that starts `node`. Windows would look for that in the repository first.
     os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
 
-    roots = []
+    typed["paths"] = paths = {}  # folder -> the paths that somebody has typed for it
     for name in [names] if isinstance(names, str) else [*names, *more]:
         try:
-            root = Path(name).resolve()
+            root, reached = Path(name).resolve(), as_reached(name)
         except FileNotFoundError:
             say("error: the folder that you are in is no longer there", sys.stderr)
             return 2
         except RuntimeError:  # before Python 3.13: a link that leads to itself
             root = Path(name).absolute()
+            reached = [root]
         if not root.is_dir():
             say(f"error: {one_line(str(root))} is not a directory", sys.stderr)
             return 2
-        roots.append(root)
+        paths.setdefault(root, []).extend(reached)
     # With --json, stdout is for the document alone, and all that is for people goes where the errors go. So somebody
     # can still read the plan and answer the question, while a program reads the result.
     code, found, only = 0, {}, typed.pop("json", False)
     with contextlib.redirect_stdout(sys.stderr) if only else contextlib.nullcontext():
         try:
             with stoppable():
-                code, found = act(typed, list(dict.fromkeys(roots)))
+                code, found = act(typed, list(paths))
                 if code == 2:  # no job has started
                     raise RuntimeError(found["stop"])
         except KeyboardInterrupt:  # before the first job; during one, execute() handles it
@@ -4821,9 +5351,12 @@ class Plan:
     """What there is to do here, and what a budget would buy of it. First all of it is found out, then it is shown: to
     people a line for each thing, in the order in which they need it, and to programs as a document."""
 
-    def __init__(self, args, root: Path, login: Login | None = None):
+    def __init__(self, args, root: Path, logins: dict | None = None):
+        """`logins` are those that have been asked before, for another repository."""
         self.args, self.root, self.began, self.notes = args, root, time.time(), []
-        self.login, self.calib = login or Login(), Calibration()
+        self.login: Login | None = None  # who pays, once somebody has to know
+        self.payer = ""  # the same in words
+        self.logins, self.calib = {} if logins is None else logins, Calibration()
         self.takes = args.max_commits  # among several repositories, it can be fewer: see Several.share()
         self.alone = True  # or it is one of several
         self.nothing = ""  # why there is nothing to run
@@ -4906,23 +5439,38 @@ class Plan:
                           for t, tokens in tasks],
                     not_offered=[dict(id=tid, title=title, why=reason) for tid, (title, reason) in skipped.items()])
 
+    def who_pays(self) -> tuple[str, str]:
+        """Who that is, and why no job can start."""
+        if self.mock:
+            return NOBODY, ""
+        try:
+            login = login_for(self.root, self.args.logins, self.args.paths.get(self.root, ()), self.s.is_git)
+            self.s.apart = [*named_parts(self.root, login, self.args.logins)] if self.s.is_git else []
+        except RuntimeError as e:
+            return "", str(e)
+        self.login = self.logins.setdefault(login, login)
+        return self.login.who
+
     def check(self) -> None:
         """Who pays, and what is left of that? A RuntimeError if a run cannot start."""
         args = self.args
         extra_args()
         self.mock, self.models = args.executor == "mock", args.models
-        self.payer, self.problem = ("nobody, this is a mock run", "") if self.mock else self.login.who
+        self.payer, self.problem = self.who_pays()
+        self.unpaid = self.problem  # that also stands in the way of --smart. A deadline that is missing does not
         self.endless = not (args.thrifty or args.deadline or self.mock)
-        self.windows, self.paid = [], False
+        if not self.mock:
+            self.notes += [login.gone for login in args.logins if login.gone]
+        self.windows = []
         if args.cmd == "plan":
             if self.endless and not self.problem:
                 self.problem = f"mode {args.mode} spends all it can. To run this, add --deadline: until when"
                 self.notes.append(self.problem)
             return
         if self.problem:
-            raise NoStart(self.problem)
+            raise RuntimeError(self.problem)
         if not (args.yes or somebody_is_here()):  # before --smart spends anything
-            raise NoStart("nobody is here to agree to what this costs. To run it without a question, add --yes")
+            raise RuntimeError("nobody is here to agree to what this costs. To run it without a question, add --yes")
         if args.yes and self.told and not self.mock:  # nobody reads the question that says all this
             problem, way, none = self.told, "Name the command with --test", "add --no-test"
             if self.s.test:  # it will run what the jobs have written. Only somebody who knows that can agree to it
@@ -4936,24 +5484,33 @@ class Plan:
                                "checks what the jobs change")
         if self.mock:
             return
-        self.windows, self.paid = self.login.windows
-        reached, problem = [w for w in self.windows if w.used >= 100], ""
+        self.windows = self.login.windows[0]
+        reached = [w for w in self.windows if w.used >= 100]
         self.models = [m for m in args.models if not any(w.only_for(m) for w in reached)]
         if any(w.kind in SHARED for w in reached):
-            problem = "the limit is reached, and laststand does not go beyond it"
-        elif not self.models:
-            problem = f"the limit of {', '.join(args.models)} is reached. Name other models with --models"
-        elif self.endless:
-            problem = (f"mode {args.mode} spends all it can, so it has to know until when. Add --deadline "
-                       f"{time_to_burn(self.windows) or '15m'}, for example")
-            if args.mode != "conserve":  # its settings can be changed
-                problem += ". Or spend little, on what is worth most: --mode conserve"
-        if problem:
-            say("\n".join([f"paid by: {self.payer}", *how_full(self.windows, self.paid, self.payer)]))
-            raise NoStart(problem)
+            raise NoStart(f"the limit of {self.payer} is reached, and laststand does not go beyond it")
+        if not self.models:
+            raise NoStart(f"the limit of {', '.join(args.models)} in {self.payer} is reached. Name other models with "
+                          "--models")
         if self.models != args.models:
             self.notes.append(f"without {', '.join(m for m in args.models if m not in self.models)}: that limit is "
                               "reached")
+
+    def before_smart(self) -> None:
+        """Say what cannot wait for the notes: --smart starts a session before anybody has seen the plan."""
+        for login in self.args.logins if self.args.smart and not self.mock else ():
+            if login.gone:
+                say(f"note: {login.gone}")
+
+    def until_when(self, logins: list) -> None:
+        """A RuntimeError if a run would spend all it can, and nobody has said for how long. These logins would pay."""
+        if self.endless and self.args.cmd == "run":
+            mode, first = self.args.mode, time_to_burn(*(login.windows[0] for login in logins)) or "15m"
+            for login in logins:
+                say(login.about())
+            raise RuntimeError(f"mode {mode} spends all it can, so it has to know until when. Add --deadline {first}, "
+                               "for example"  # and the settings of conserve can be changed
+                               + ". Or spend little, on what is worth most: --mode conserve" * (mode != "conserve"))
 
     def fill(self) -> None:
         """Find the jobs, and choose."""
@@ -4978,6 +5535,9 @@ class Plan:
         if s.dirty:
             self.notes.append("jobs work on a copy of your last commit. They do not see your uncommitted changes in "
                               f"{many(len(s.dirty), 'file')}, and leave them alone")
+        if s.left_out and any(t.kind == "review" for t in tasks):
+            left_out = some(sorted(s.left_out))
+            self.notes.append(f"the review leaves out {left_out}, because another login is there for that")
         self.notes += [f"not offered again, unless you say --again: {line}" for line in past.not_offered()]
         if not tasks:
             why = ("nothing new to do here" if past.skipped else
@@ -4987,8 +5547,10 @@ class Plan:
                    "nothing to do here: no source files found")
             self.nothing = f"{why}. Add jobs with --task"
             return
-        if args.smart:
-            runner, live = run_claude, Live()
+        if args.smart and self.unpaid:
+            self.notes.append(f"oracle skipped: {self.unpaid}; using heuristic values")
+        elif args.smart:
+            runner, live = functools.partial(run_claude, login=self.login), Live()
             if self.mock:
                 def runner(*_a, **_k):
                     return Result(False, error="mock executor has no oracle")
@@ -5078,6 +5640,7 @@ class Plan:
         if not self.tasks:
             return
         self.show_terms(self.args.budget, self.args.goal)
+        self.show_payer()
         self.show_files()
         self.show_counting()
         say()
@@ -5091,14 +5654,16 @@ class Plan:
                 f"{span(self.seconds)}{f' with up to {jobs} at a time' if jobs > 1 else ', one at a time'}")
 
     def show_terms(self, budget: Budget, goal: str) -> None:
-        """What a run may cost, what it is for, and who pays."""
+        """What a run may cost, and what it is for."""
         args = self.args
         say(f"budget: {budget.fmt(budget.total)}{f', {args.reserve:.0%} of it in reserve' if args.reserve else ''}, "
             f"mode {args.mode}{f', done in {span(args.deadline)} at most' if args.deadline else ''}")
         if goal:
             say(f"goal: {one_line(goal)}")
-        full = how_full(self.windows, self.paid, self.payer) if args.cmd == "run" and not self.mock else []
-        say("\n".join([f"paid by: {self.payer or 'nobody yet: ' + self.problem}", *full]))
+
+    def show_payer(self) -> None:
+        say(self.login.about() if self.login and self.args.cmd == "run" else
+            f"paid by: {self.payer or 'nobody yet: ' + self.problem}")
 
     def show_counting(self) -> None:
         """How to read the numbers."""
@@ -5158,7 +5723,7 @@ class Plan:
             about = (f", and run `{one_line(self.s.test)}` on what the jobs write" if self.s.test
                      else ", without running any tests" if self.told else "")
         return self.args.yes or confirm(
-            f"\nSpend up to {self.args.budget.fmt(self.capacity)} now, paid by {self.payer}{about}? [y/N] ")
+            f"\nSpend up to {self.args.budget.fmt(self.capacity)} now, paid by {just_who(self.payer)}{about}? [y/N] ")
 
     def deadline(self) -> float | None:
         """When all has to be over that begins now."""
@@ -5170,7 +5735,7 @@ class Plan:
         args = self.args
         return ([self.s, self.tasks, args.budget, self.calib, args.goal, self.models],
                 dict(mode=args.mode, executor=args.executor, task_timeout=args.task_timeout, workers=args.jobs,
-                     deadline=deadline, max_commits=args.max_commits,
+                     deadline=deadline, max_commits=args.max_commits, login=self.login,
                      approved={t.id: self.allowed[t.id] for t, _ in self.picks + self.standby}))
 
     def run(self) -> dict:
@@ -5203,7 +5768,7 @@ class Several:
     limit of commits and the time are for all of them together. They get their turns one after the other, the smallest
     first, and each may have what is left, divided by how many are still to come. So what one does not need goes on to
     those after it, and the big ones, which have the most to do, get most of that. What is wrong with one repository
-    only leaves out that one."""
+    only leaves out that one. And a login that cannot pay only leaves out those that it is for."""
 
     def __init__(self, typed: dict, roots: list, ask, locks: contextlib.ExitStack):
         """`locks` keeps other runs out of these repositories until all is over."""
@@ -5212,8 +5777,9 @@ class Several:
         self.nothing = ""  # why there is nothing to run anywhere
         self.notes: list = []  # what is about all of them
         self.record: dict = {}  # once all is over
-        self.ended = ""  # why nothing else can be paid for
-        began, login, places = time.time(), Login(), {}
+        self.ended: dict = {}  # login -> why it cannot pay for anything else
+        self.paid: dict = {}  # who has paid for something -> True
+        began, logins, places = time.time(), {}, {}
         for root in roots:
             name = as_typed(root)
             try:
@@ -5223,7 +5789,7 @@ class Several:
                 args = what_counts(typed, root, ask and (lambda text, name=name: ask(f"repository: {name}\n\n{text}")))
                 if args.cmd == "run":
                     locks.enter_context(run_lock(root))
-                plan = Plan(args, root, login)
+                plan = Plan(args, root, logins)
                 if not plan.s.is_git:
                     raise RuntimeError("it is not a git repository with at least one commit")
                 self.plans.append(plan)
@@ -5247,32 +5813,61 @@ class Several:
         return [f"without {as_typed(root)}: {why}" for root, why in self.without.items()]
 
     def each(self, step) -> None:
-        """Do this with each plan, with the tables of its repository."""
+        """Do this with each plan, with the tables of its repository. If that ends a login, it is over for all that it
+        would pay for, wherever they are in the queue: nobody may count on them any more."""
         for plan in list(self.plans):
+            if plan not in self.plans:
+                continue
             put_back(plan.tables)
-            why = ""
+            why, those = "", [plan]
             try:
                 step(plan)
-            except NoStart:
-                raise
+            except NoStart as e:
+                why = self.ended[plan.login] = str(e)
+                those = [other for other in self.plans if other.login == plan.login]
             except (RuntimeError, OSError) as e:
                 why = str(e)
             if why := why or plan.nothing:
-                self.plans.remove(plan)
-                self.without[plan.root] = why
+                for other in those:
+                    self.plans.remove(other)
+                    self.without[other.root] = why
+
+    @property
+    def payers(self) -> list:
+        """All that would pay for something in these plans."""
+        return list(dict.fromkeys(just_who(plan.payer) for plan in self.plans if plan.payer))
 
     def name(self, plan: Plan) -> str:
-        return f"repository {self.plans.index(plan) + 1} of {len(self.plans)}: {as_typed(plan.root)}"
+        """Which one it is. If not all of them have the same login, that belongs to it."""
+        payer = just_who(plan.payer) or (
+            f"nobody yet ([login.{plan.login.name}])" if plan.login and plan.login.name else "nobody yet")
+        return (f"repository {self.plans.index(plan) + 1} of {len(self.plans)}: {as_typed(plan.root)}"
+                + f", paid by {payer}" * (len({plan.login for plan in self.plans}) > 1))
+
+    def charge(self, plan: Plan, spent: float) -> None:
+        """Take what this repository has cost from the budget of all."""
+        self.budget.spent += spent
+        if spent:
+            self.paid[just_who(plan.payer)] = True
 
     def do(self) -> tuple[int, dict]:
         """Returns the exit code, and what there is to know about it, for a program."""
         if self.args.cmd == "scan":
             return 0, self.show_scans()
         self.each(Plan.check)
+        if not self.plans:
+            for login in self.ended:
+                say(login.about())
         self.some_are_left()
+        self.plans[0].until_when(list(dict.fromkeys(plan.login for plan in self.plans)))
+        self.plans[0].before_smart()
+        usable = tuple(m for m in self.args.models if any(m in plan.models for plan in self.plans))
+        for plan in self.plans:  # a token has to count the same in all of them, also if a login has no Opus left
+            plan.args.budget.others = usable
         self.plans.sort(key=lambda plan: plan.s.tokens)
         self.each(self.fill)
-        if self.used > self.capacity:  # for one of them, --smart has cost more than the part of that one
+        if self.ended or self.used > self.capacity:  # --smart has ended a login, or has cost more than one's part
+            self.some_are_left()
             self.each(lambda plan: self.fill(plan, Plan.choose))
         self.show()
         if self.args.cmd == "plan":
@@ -5330,7 +5925,7 @@ class Several:
         try:
             step(plan)
         finally:
-            self.budget.spent += plan.args.budget.spent - known  # by --smart
+            self.charge(plan, plan.args.budget.spent - known)  # by --smart
 
     def show(self) -> None:
         """All plans: first what goes for all of them, then a part for each, and in the end what is left to say."""
@@ -5345,6 +5940,8 @@ class Several:
             f"after the other, in about {span(sum(plan.seconds for plan in plans))}")
         goals = {plan.args.goal for plan in plans}  # a repository can ask for one of its own
         first.show_terms(self.budget, first.args.goal if len(goals) == 1 else "")
+        for plan in {(plan.login, plan.problem): plan for plan in plans}.values():
+            plan.show_payer()
         first.show_counting()
         self.notes += [note for note in first.notes if all(note in plan.notes for plan in plans)]
         for plan in plans:
@@ -5371,7 +5968,8 @@ class Several:
             repositories=documents, mode=args.mode, unit=budget.unit, budget=budget.total, reserve=args.reserve,
             may_spend=round(self.capacity, 4), planned=round(self.used, 4), deadline=args.deadline,
             seconds=sum(document["seconds"] for document in documents), notes=self.notes,
-            paid_by=self.plans[0].payer if self.plans else "", problem=self.nothing or self.plans[0].problem)
+            paid_by=" and ".join(self.payers),
+            problem=self.nothing or "; ".join(dict.fromkeys(plan.problem for plan in self.plans if plan.problem)))
 
     def agreed(self) -> bool:
         first, tested, edits = self.plans[0], 0, []
@@ -5384,7 +5982,7 @@ class Several:
         about = (f", and run {whose} on what the jobs write" if tested else
                  ", without running any tests" if any(plan.told for plan in edits) else "")
         return confirm(f"\nSpend up to {self.budget.fmt(self.capacity)} now, in {many(len(self.plans), 'repository')}, "
-                       f"paid by {first.payer}{about}? [y/N] ")
+                       f"paid by {' and '.join(self.payers)}{about}? [y/N] ")
 
     def run(self) -> dict:
         """First the tests of all repositories, which cost nothing: if those of one cannot judge the jobs, its part is
@@ -5414,8 +6012,8 @@ class Several:
                         say(f"note: without {as_typed(plan.root)}: {run.stop}")
                 else:
                     run.wait_for_turn()
-            turns = list(runs)
-            while not (stop := self.no_more(deadline)) and turns:
+            while not (stop := self.no_more(deadline)) and (
+                    turns := [plan for plan in runs if plan.login not in self.ended]):
                 plan = turns.pop(0)
                 put_back(plan.tables)
                 self.share(plan, turns, self.capacity, self.args.commits_in_all - made)
@@ -5426,24 +6024,26 @@ class Several:
                     + ("" if deadline is None else f", done in {span(time_left)} at most"))
                 run.attempt(run.work)
                 plan.over(runs.pop(plan).end())
-                self.budget.spent += budget.spent - before
-                self.ended, made = run.over, made + len(run.made)
+                self.charge(plan, budget.spent - before)
+                made += len(run.made)
+                if run.over:
+                    self.ended[plan.login] = run.over
                 run.confess()
         except BaseException as e:
             stop, crashed = f"crashed: {type(e).__name__}: {e}", True
             raise
         finally:  # also then, somebody may be waiting for a sign: see afterwards()
             for plan, run in runs.items():  # each has a report: what a killed run has left there is only in that one
-                run.no_more(f"its turn has not come: {stop}", 2)
+                run.no_more(f"its turn has not come: {self.ended.get(plan.login) or stop}", 2)
                 plan.record = run.end()
             self.over(stop, crashed)
         return self.record
 
     def no_more(self, deadline: float | None) -> str:
-        """Why no other repository gets its turn, or ""."""
+        """Why no other repository gets its turn, whoever would pay, or ""."""
         late = deadline is not None and time.time() >= deadline
-        return ("interrupted" if HURRY else self.ended or "the deadline has come" * late
-                or "the budget is used up" * (self.capacity <= 0))
+        return ("interrupted" if HURRY else "the deadline has come" if late else
+                "the budget is used up" * (self.capacity <= 0))
 
     def over(self, stop: str, crashed: bool) -> None:
         """Say what all runs have brought together, and put their records into one document."""
@@ -5451,6 +6051,8 @@ class Several:
         reasons = {plan.record["stop"] if plan.record else
                    self.without.setdefault(plan.root, f"its turn has not come: {stop}") for plan in self.plans}
         begun, fine = any(r["jobs"] for r in runs), len(runs) == len(self.plans) and not any(r["exit"] for r in runs)
+        stop = stop or "; ".join(dict.fromkeys(  # not that of a login that had none of these from the start
+            self.ended[plan.login] for plan in self.plans if plan.login in self.ended))
         say()
         for plan in self.plans if begun else ():
             say(f"{self.name(plan)}: {in_short(plan.record) if plan.record else self.without[plan.root]}")
@@ -5464,8 +6066,8 @@ class Several:
         say(f"spent: {budget.fmt(budget.spent)} of {budget.fmt(budget.total)} ({budget.spent / budget.total:.0%})"
             + BELL * sys.stdout.isatty())
         self.record = self.with_those_left_out(
-            repositories=runs, unit=budget.unit, budget=budget.total, spent=round(budget.spent, 4),
-            stop=stop or "all have had their turn", exit=code)
+            repositories=runs, paid_by=" and ".join(self.paid), unit=budget.unit, budget=budget.total,
+            spent=round(budget.spent, 4), stop=stop or "all have had their turn", exit=code)
 
     def afterwards(self) -> None:
         """Start what the user wants, once for all of them, and where they are."""
@@ -5497,7 +6099,13 @@ def command(plan: Plan) -> tuple[int, dict]:
     cmd = plan.args.cmd
     if cmd == "scan":
         return 0, plan.show_scan()
-    plan.check()
+    try:
+        plan.check()
+    except NoStart:
+        say(plan.login.about())
+        raise
+    plan.until_when([plan.login])
+    plan.before_smart()
     plan.fill()
     plan.show()
     if cmd == "plan":

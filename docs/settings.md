@@ -35,7 +35,7 @@ The plan names each file that has a say, and what it sets:
 settings: laststand.toml (exclude, skip), ~/.laststand/config.toml (models, exclude, [mode.friday])
 ```
 
-`--no-config` reads neither.
+`--no-config` goes without them. Only [your logins](#several-logins) still count then.
 
 ## All settings
 
@@ -143,7 +143,7 @@ file counts all the same. Only `run --yes` ends then, with exit code 2, because 
 missing. So agree once in a terminal before you let a timer start it.
 
 To take a yes back, delete the file `agreed` in the [folder of this repository](how-it-works.md#files). `--no-config`
-goes without both files for once.
+goes without the file for once.
 
 A machine that nobody sits at, such as a CI server, cannot agree. If you trust what is in the file, and those who can
 change it, make it your own there:
@@ -154,6 +154,83 @@ mkdir -p ~/.laststand && mv laststand.toml ~/.laststand/config.toml
 ```
 
 Without the first line, git takes the second one for a change that nobody has committed, and a job reviews that.
+
+## Several logins
+
+You have one Claude plan for work, and one of your own? Then say in your `config.toml` which one pays for what:
+
+```toml
+[login.work]
+folder = "~/.claude-work"            # where Claude Code keeps this login
+repos = ["~/work", "~/code/client"]  # these repositories, and all that are in these folders
+```
+
+Claude Code keeps one login in each folder that `CLAUDE_CONFIG_DIR`
+[leads it to](https://code.claude.com/docs/en/env-vars). So log in there once. laststand never sees the login itself:
+
+```sh
+CLAUDE_CONFIG_DIR=~/.claude-work claude
+```
+
+In PowerShell, that is `$env:CLAUDE_CONFIG_DIR = "$HOME\.claude-work"; claude`, in a window that you close afterwards.
+
+Your normal login pays for all that no table names, as before: the one that Claude Code has in this terminal. Without a
+command, laststand shows how much of each is used, with the one at the top whose week ends first. The plan and the
+question say who pays, and so do the report and the record.
+
+**A repository has one login, and never another one instead.** If that one has reached its limit, or if nobody is
+logged in there, its repositories are left out, and a note says why. In a run over
+[several repositories](how-it-works.md#several-repositories), their part of the budget is for the others. So the code
+of a client that you have named here never goes through your own plan.
+
+- **What is not named goes through the normal login.** laststand points out a folder that is not there, because it may
+  be mistyped. It cannot know about one that you have forgotten, or that a second clone in `~/tmp` has the same code.
+- The closest folder counts. If `~/code` is there for one login, and `~/code/client` for another one, the second one
+  pays for the client.
+- Something of your own is in `~/work`? Then give your normal login a table as well, and name it there. Its `folder` is
+  `~/.claude`, or the one that you have set `CLAUDE_CONFIG_DIR` to.
+- The names can have letters, digits, `-` and `_`, 31 of them at most. The folders begin with `/`, `~` or a drive
+  letter.
+
+The same code can have several places, and all of them count, also if only one is named:
+
+- **A link** in `~/work` belongs to `~/work` if you go through it, and so does the folder that it leads to, also by way
+  of other links. But whoever goes straight to that folder never comes across the link, and then laststand does not
+  know of it. So name that folder as well.
+- **A copy** made with `git worktree` belongs to its own place, and to that of the repository that it comes from. The
+  repository does not belong to the place of its copies. If git cannot say where a copy comes from, because the
+  repository has moved for example, laststand leaves it out.
+- **A git folder** that you keep apart from the files only counts if no login is there for those. It does not say where
+  they are. So name the folder that it is in as well if you start laststand there, or if `core.bare` is set for that
+  repository. Some programs do that by mistake. Then git says that there are no files, and laststand cannot see that a
+  copy comes from them.
+- If these places are there for different logins, laststand leaves the repository out, and names both. Then name the
+  folder itself, because nothing is closer. For a copy, name the repository as well, for the same login.
+
+Each session sees all of a repository. So all of that needs the same login:
+
+- **A folder in a repository** cannot have another login than the rest. Then laststand leaves the repository out and
+  says so, also if you have named that folder in a copy. Another repository in there can have one, such as a submodule,
+  and so can a folder that git ignores: no job sees those.
+- **If a folder has moved out of a repository**, name its old place as well, as long as the last commits there have its
+  code. Only then can a review of them leave that out, and the plan says so. laststand cannot know that it has moved.
+- **Without git, or before the first commit, jobs work right in your folder**, and see all that is in there, also other
+  repositories.
+
+**Only for plans.** With `ANTHROPIC_API_KEY` set, Claude Code bills that API account, whatever folder it is given. The
+same goes for a token in the environment, and for Bedrock, Vertex and Foundry. For your normal login the question says
+so, and you decide. With a login from this table no job starts then, because nobody would expect that bill. And once
+such a login has ended, no other sign-in that Claude Code has saved takes its place, such as that of `ant auth login`.
+This needs Claude Code 2.1.286 or later.
+
+**No option turns this off**, not even `--no-config`: who may see your code is not a matter of convenience. If
+laststand cannot read your `config.toml`, or if there is a mistake in it, `scan`, `plan` and `run` do not begin. With
+`--no-config`, and without a command, laststand goes on after a mistake, but only if the word `login` is nowhere in the
+file. And the `laststand.toml` of a repository cannot have such a table.
+
+This was tried with two real plans on Linux. On macOS and Windows, only the tests have run so far. Whether one
+repository may go on with a second plan once the first one is used up is
+[an open question](https://github.com/d3vn0mi/laststand/issues/10).
 
 ## Off limits
 

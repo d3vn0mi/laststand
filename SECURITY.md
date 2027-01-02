@@ -63,9 +63,14 @@ credits you unless you prefer not to be named.
   Windows all others do as well. All of this limits accidents. **It is not a sandbox**: see [How it
   works](docs/how-it-works.md#tested) for a command that uses a container.
 - By itself, the `laststand.toml` of a repository can only say which files are off limits, which of the jobs that you
-  want are welcome, which file types count as source, and that a run may make fewer commits. It can never name a model
-  or a budget. The plan says what it has set, and with `--no-config` it is not read. In a run over several repositories,
-  that of each counts for this one alone, and so do its goal, its tests and its jobs.
+  want are welcome, which file types count as source, and that a run may make fewer commits. It can never name a model,
+  a budget or a login. The plan says what it has set, and with `--no-config` it is not read. In a run over several
+  repositories, that of each counts for this one alone, and so do its goal, its tests and its jobs.
+- If you have [several logins](docs/settings.md#several-logins), your own `config.toml` says which one a repository goes
+  through. No other one ever takes its place: the repository is left out if that one cannot pay, if it is not clear
+  which one it is, or if Claude Code says that it uses another folder or an API account. laststand gives Claude Code the
+  name of the folder and reads nothing in there. It asks who is logged in once, before the first job. If that login ends
+  later, the jobs fail: the sign-ins for API accounts that Claude Code has saved in another folder are out of its reach.
 - For a goal, a command that runs the tests, and [jobs of its own](docs/jobs.md), it needs your yes. laststand shows
   you all of them in full, each line with a mark in front, and the commands last. What is longer than your window comes
   in parts. Your answer goes for exactly this text, in this folder, as long as the repository comes from the same
@@ -106,6 +111,7 @@ credits you unless you prefer not to be named.
 - A job that runs although the plan did not show it, or whose prompt differs from the one shown.
 - Work that lands although it has changed a file that is off limits (`exclude`).
 - Text that makes the plan or the prompt show something else than what will happen.
+- A session for a repository that goes through another login than the one that you have named for it.
 - Your account details or credentials in laststand's output, reports or history.
 
 ## What does not
@@ -120,6 +126,16 @@ credits you unless you prefer not to be named.
 - A `laststand.toml` that keeps a run from looking at some files. The plan says so.
 - A secret in a file whose name does not give it away, or in an environment variable that looks like any other.
 - What you pass to Claude Code yourself through `LASTSTAND_CLAUDE_ARGS`.
+- A repository that you have not named for a login. It goes through the normal one. That can be a second clone of one
+  that you have named, or a folder that a link or a mount in a named one leads to, if you go there another way.
+- The code of a folder that has moved out of a repository, if you no longer name its old place there. The last commits
+  still have it, and a review shows those.
+- A copy that git does not know as one: made by hand or by another tool, or in another repository while its own has
+  moved away. Its files are like all others in the folder that they are in.
+- A copy of a repository that keeps its git folder somewhere else, and also says that it is bare, though it has files.
+  Nobody can tell that from one without files, so the copy goes by the place of the git folder. Name that as well.
+- What takes the place of your normal login if that ends during a run. If you have saved a sign-in for an API account,
+  such as that of `ant auth login`, Claude Code may go on with it. That cannot happen to a login with a name.
 - A filter (`filter.*`) in the `.git/config` of a repository that somebody handed you as a folder or an archive.
   git runs it for every `git status` as well, and laststand cannot tell it from Git LFS. With git 2.54, the same goes
   for a hook that is defined there (`hook.*`): only later versions can turn those off. A clone never brings such
