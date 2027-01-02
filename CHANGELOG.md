@@ -8,6 +8,10 @@ settled.
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-02
+
+One call now covers several repositories, with one budget and one question for all of them.
+
 ### Added
 
 - `scan`, `plan`, `run` and `clean` take several repositories, such as
