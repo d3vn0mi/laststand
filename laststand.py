@@ -377,10 +377,11 @@ TEST_DIRS = {"test", "tests", "tst", "spec", "specs", "__tests__", "testing"}
 TEST_FILE_RE = re.compile(
     r"^(tests?\.[a-z0-9]+|test_.*|conftest\.py|.*[._-](tests?|spec)(-d)?\.[a-z0-9]+|.*\.(t|bats))$", re.I)
 TEST_CAMEL_RE = re.compile(r"^.*[a-z0-9](Test|Tests|Spec)\.[A-Za-z0-9]+$")  # FooTest.java
-# Nobody writes tests for these: they only say how to build and check the others, or which types there are.
+# Nobody writes tests for these: they only say how to build and check the others, or which types there are. Some of
+# the names only mean that at the top: shop/setup.py is a part of the program.
 NO_TESTS_RE = re.compile(
-    r"(^|/)((setup|noxfile|conf)\.py|package\.swift|project\.clj|build\.(clj|zig)|(makefile|build)\.pl"
-    r"|(gulp|grunt)file\.[cm]?[jt]s|\.\w+rc\.[cm]?js|[^/]+\.(conf|config|d)\.[cm]?[jt]s)$", re.I)
+    r"^(setup\.py|(project|build)\.clj)$|(^|/)(docs?/(source/)?conf\.py|noxfile\.py|Package\.swift|build\.zig"
+    r"|(Makefile|Build)\.PL|([Gg]ulp|[Gg]runt)file\.[cm]?[jt]s|\.\w+rc\.[cm]?js|[^/]+\.(conf|config|d)\.[cm]?[jt]s)$")
 
 
 # ----------------------------------------------------------------- helpers

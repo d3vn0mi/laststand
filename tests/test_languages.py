@@ -100,9 +100,9 @@ def test_tests_can_be_in_the_source_file(tmp_path, ending, tested, other):
 
 
 @pytest.mark.parametrize("name", [
-    "setup.py", "noxfile.py", "docs/conf.py", "build.zig", "project.clj", "build.clj", "Package.swift", "Makefile.PL",
-    "web/vite.config.ts", "eslint.config.mjs", "karma.conf.js", ".eslintrc.cjs", "gulpfile.js", "src/types.d.ts",
-    "src/env.d.mts",
+    "setup.py", "noxfile.py", "docs/conf.py", "docs/source/conf.py", "build.zig", "examples/one/build.zig",
+    "project.clj", "build.clj", "Package.swift", "Makefile.PL", "web/vite.config.ts", "eslint.config.mjs",
+    "karma.conf.js", ".eslintrc.cjs", "gulpfile.js", "web/Gruntfile.js", "src/types.d.ts", "src/env.d.mts",
 ])
 def test_nobody_writes_tests_for_what_sets_up_the_tools_or_declares_types(tmp_path, name):
     for file in (name, "src/cart.ts"):
@@ -113,6 +113,7 @@ def test_nobody_writes_tests_for_what_sets_up_the_tools_or_declares_types(tmp_pa
 
 @pytest.mark.parametrize("name", [
     "src/config.ts", "src/app_config.py", "src/build.py", "src/setup.ts", "src/model.d.py",
+    "shop/setup.py", "shop/conf.py", "src/shop/project.clj", "src/shop/build.clj", "lib/std/Build.zig",
 ])
 def test_a_name_that_only_looks_like_that_says_nothing(tmp_path, name):
     write(tmp_path, name, "line\n" * 60)
