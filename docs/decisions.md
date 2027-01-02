@@ -325,3 +325,23 @@ Two other ways were considered. A job could go on with a higher cap. But Claude 
 session starts, and the money may be meant for other jobs. Or a second session could finish the work. But that would
 have to read everything again, and nobody has agreed to pay for it. So the next run offers the job again, once somebody
 has decided what to do with the first half.
+
+A job can also end by itself too early. Claude Code tells a session what is left of its budget in dollars. One has
+documented 7 of 21 functions, has stopped in time, and counted as verified. Only the job knows that. But nearly every
+answer has a part on what was left undone, such as tests that it could not run: of 30 answers to editing jobs that we
+have read, two were from jobs that had really ended early. No search for words can tell. So each of these jobs is asked
+for one line with a fixed beginning. It can only make work count for less: without it, the tests decide as before. The
+work lands by the rules for finished work, because no change was cut off. Jobs that only read are not asked. Who reads
+a report sees what it leaves out, and the next one would begin from scratch and cost as much again.
+
+If such a job has changed nothing, it has failed, like one that was stopped before its first change. So later runs offer
+it again, unless an earlier one has done it. That has a price: one that never gets done costs something each time, and
+can keep others from their turn. But the other way would be worse. A job would count as done that says itself that it is
+not, and nobody would hear of it again. This one you can see in each report, and leave out by its id.
+
+Models mostly do as they are asked. In three real runs with Haiku, all three jobs that ended early have written the
+line, and six of seven finished ones have left it out. The seventh had written a README. Its line said that nothing was
+left to do there, but that it had not run the tests. That is no reason for the line, and the job had been told so. No
+pattern can sort this out: a job that is half done can begin with the same words, if nothing is left in one file, but
+something in the next. So both count as unfinished, and now and then a finished job is offered again. Of the two
+mistakes, this is the cheaper one.

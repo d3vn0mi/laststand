@@ -349,7 +349,10 @@ RULES_WRITE = (
     "before you begin the next. "
     "Do not run git commit/push and do not switch branches. Do not add any AI or tool "
     "attribution to files. Finish with a short summary: what you did, files touched, "
-    "anything left undone."
+    "anything left undone. If you have to end before this task is done, for example because "
+    "your budget runs low, the first line of that summary must be `UNFINISHED: ` and what is "
+    "still to do. These are no reasons to write that line: that there was nothing to do, that you "
+    "could not run the tests, what you have left alone on purpose, and anything outside of this task."
 )
 RULES_READ = (
     "\n\nRules: this is a read-only task - do not modify any file. Be economical: read "
@@ -1368,6 +1371,13 @@ def rules(s: RepoScan, write: bool) -> str:
                "cannot run it yourself, so read carefully. Nothing new can be installed for it." if s.test else ""))
 
 
+def says_unfinished(answer: str) -> bool:
+    """Whether there is a line as RULES_WRITE asks for it. Below the first one only in the same capitals: otherwise it
+    can be a heading for what was left alone. Some would rather say there that nothing is missing."""
+    return bool(re.search(r"(\A\W*(?i:unfinished)|^[^\w\n]*UNFINISHED) *:(?!\W*(?i:nothing|none|no|n/a)\W*$)",
+                          re.sub("[*_`]", "", answer), re.MULTILINE))
+
+
 def shown(diff: str, instead: str) -> str:
     """A diff for a prompt. If its end is missing, that has to be said: a model takes what it sees for all there is."""
     return f"\n\n```diff\n{diff}\n```" + (f"\nThe rest is missing, because it is too long. {instead}"
@@ -1431,7 +1441,8 @@ class Past:
             with contextlib.suppress(Exception):  # it is not a whole one, or not one of ours. The others still count
                 r = json.loads(file.read_text(encoding="utf-8"))
                 r.update(began=int(r["began"]), day=time.strftime("%Y-%m-%d", time.localtime(r["began"])))
-                if r["jobs"] and not r["mock"]:
+                # If all jobs have failed, it says nothing. Such runs must not push out the others.
+                if not r["mock"] and any(j["commit"] or j["verdict"] != "failed" for j in r["jobs"]):
                     count[r["folder"]] = count.get(r["folder"], 0) + 1
                     if (count[r["folder"]] <= RUNS and re.fullmatch(r"(laststand[/-][\d-]+)?", r["branch"])
                             and all(re.fullmatch("[0-9a-f]{40,64}", r[name]) for name in ("base", "tip"))):
@@ -1476,10 +1487,11 @@ class Past:
                 else:
                     fate = "dropped"
             if r["folder"] == self.here:
-                if j["verdict"] in DONE or fate == "unfinished":  # its branch still waits for the user
+                half = j["commit"] and not j.get("finished", j["verdict"] != "unfinished")  # as 0.6.0 has put it
+                if fate in DELIVERED or j["verdict"] in DONE and not half:  # the first ones still wait for the user
                     self.done[j["id"]] = r, fate
                     self.half.pop(j["id"], None)
-                elif j["verdict"] == "unfinished" and self.half.get(j["id"]) != "kept":  # that part is still there
+                elif half and self.half.get(j["id"]) != "kept":  # that part is still there
                     self.half[j["id"]] = fate
             self.note(j["kind"], j["model"], fate)
 
@@ -1740,7 +1752,8 @@ class Calibration:
         """How many times what is expected of it a job really needs: the median of those of this kind with this model.
         It starts as if two had needed what those with other models say, and that in turn with what the other kinds
         say. So a single one that is out of the ordinary changes nothing, and what holds here is known after three.
-        A failed job counts if it was over its estimate: that was too low, whatever else went wrong."""
+        One that has failed or was not finished counts only if it was over its estimate: that was too low, whatever
+        else went wrong."""
         seen = [(_num(r.get("tokens")) / est, r.get("kind"), r.get("model")) for r in self.rows
                 if (r.get("ok") or r.get("over")) and _num(r.get("tokens")) > 0 and (est := expected(r)) > 0]
         ratio = 1.0
@@ -3452,9 +3465,15 @@ class Job:
     landed: str = ""  # its verdict, once all that it has changed is on the run's branch
     failed: str = ""  # how its status begins if its session has not ended well: then only verified work lands
 
+    def unfinished(self, link: str) -> str:
+        """What its status says if a part of the work is missing."""
+        return "" if self.entry["finished"] else (
+            f", {link} it is unfinished: {self.failed.removeprefix('failed: ') or MISSING}")
 
+
+MISSING = "its answer says what is missing"  # no words of a model belong into a status: these always look the same
 # What a job that no test has looked at counts as, and how its status says it.
-LANDED = {"unverified": "ok (committed, not tested)", "unchanged": "ok (nothing to commit)"}
+LANDED = {"unverified": "committed, not tested", "unchanged": "nothing to commit"}
 
 
 class Run:
@@ -3689,7 +3708,7 @@ class Run:
         self.begun[task.kind] = self.begun.get(task.kind, 0) + 1
         entry = dict(id=task.id, kind=task.kind, title=task.title, file=task.file, write=task.write, model=opt.model,
                      est_tokens=opt.tokens, tokens=0, usd=0.0, value=round(opt.value, 1), status="running", verdict="",
-                     rejected=False, output="", summary="", commit="", files={}, seconds=0.0)
+                     finished=False, rejected=False, output="", summary="", commit="", files={}, seconds=0.0)
         self.log.append(entry)
         self.say(f"[{len(self.log)}] starts: {task.title} ({opt.model}, about {human(opt.tokens)} tokens, "
                  f"{self.budget.fmt(self.budget.left)} left)")
@@ -3733,7 +3752,8 @@ class Run:
             cost = 0.0 if res.outage else job.cap  # an outage: it never got to work
         if job.cap:
             self.budget.spent, job.cap = self.budget.spent + cost, 0.0
-        entry.update(tokens=res.tokens, usd=round(res.usd, 4), seconds=round(res.seconds, 1))
+        entry.update(tokens=res.tokens, usd=round(res.usd, 4), seconds=round(res.seconds, 1),
+                     finished=res.ok and not (task.write and says_unfinished(said)))
         status = "ok" if res.ok else f"failed: {res.error}"
         if not res.known:
             status += f" (spend unknown, {'nothing' if res.outage else 'its cap'} is booked)"
@@ -3753,7 +3773,7 @@ class Run:
             self.settle(job, status, "failed" if not res.ok else "unverified" if task.write else "report")
         if res.known and res.tokens > 0 and not self.mock:
             self.calib.record(ts=self.stamp, **about(task), model=job.opt.model, tokens=res.tokens, usd=res.usd,
-                              ok=res.ok, over=res.tokens > job.opt.tokens, seconds=round(res.seconds, 1))
+                              ok=entry["finished"], over=res.tokens > job.opt.tokens, seconds=round(res.seconds, 1))
 
     def land(self) -> None:
         """Put what the next job has made on top of all that has landed before, and have it tested. So the tests see
@@ -3763,7 +3783,7 @@ class Run:
             try:
                 if not job.landed:
                     job.commit = job.copy.commit(
-                        f"laststand: {job.task.title}{' (unfinished)' * bool(job.failed)}", self.tip)
+                        f"laststand: {job.task.title}{' (unfinished)' * (not job.entry['finished'])}", self.tip)
                     if job.commit and (touched := self.off_limits(job.commit)):
                         self.park(job, f"it has changed {touched}", rejected=True)
                         continue
@@ -3776,13 +3796,13 @@ class Run:
                         job.live = Live(testing="the tests are")
                         job.future = self.pool.submit(self.try_out, job)
                         return
-                    if job.failed:  # and it has changed nothing
-                        self.settle(job, job.failed, "failed")
+                    if not (job.commit or job.entry["finished"]):
+                        self.settle(job, job.failed or f"failed: nothing to commit, and {MISSING}", "failed")
                         continue
                     if job.commit:
                         self.publish(job)
                     job.landed = "unverified" if job.commit else "unchanged"
-                self.settle(job, LANDED[job.landed], job.landed)
+                self.settle(job, f"ok ({LANDED[job.landed]}{job.unfinished('and')})", job.landed)
             except Misfit as e:
                 self.park(job, str(e))
             except RuntimeError as e:
@@ -3929,20 +3949,20 @@ class Run:
 
     def judge(self, job: Job) -> None:
         """The tests have looked at what a job has made, together with all that has landed before. If its session was
-        stopped, nobody has said that it is done. So then it lands only without any doubt."""
+        stopped, a file can be half done. So then it lands only without any doubt."""
         trial = job.future.result()
         if not (trial.why or job.landed or job.failed and trial.doubt):
             try:
                 self.publish(job)
             except RuntimeError as e:
                 return self.refused(job, e)
-            job.landed = "unfinished" if job.failed else "unverified" if trial.doubt else "verified"
+            job.landed = "unverified" if trial.doubt else "verified" if job.entry["finished"] else "unfinished"
         if not trial.why:
             self.red, self.latest, self.longest = (None, trial.seconds + trial.more,
                                                    max(self.longest, trial.seconds))
             if not job.landed:
                 return self.settle(job, f"{job.failed}. The tests pass with what it has done{trial.doubt}", "failed")
-            but = f", but it is unfinished: {job.failed.removeprefix('failed: ')}" if job.failed else trial.doubt
+            but = trial.doubt + job.unfinished("and" if trial.doubt else "but")
             return self.settle(job, f"ok (committed, tests pass{but})", job.landed)
         rejected = False
         if trial.none:
@@ -3967,7 +3987,7 @@ class Run:
         """Its work does not land. If its session has failed, that comes first: then nobody has said it was done."""
         if job.failed:
             return self.settle(job, f"{job.failed}. {why[:1].upper()}{why[1:]}", "failed")
-        self.settle(job, f"parked: {why}", "parked", rejected)
+        self.settle(job, f"parked: {why}{job.unfinished('and')}", "parked", rejected)
 
     def settle(self, job: Job, status: str, verdict: str, rejected: bool = False) -> None:
         """The last word about a job. Its copy is free for another one. `rejected` if its work was not good enough, and
@@ -4191,7 +4211,7 @@ def legend(r: dict) -> str:
         said += (f" Verified: it is on the branch. {as_code(r['test'])} passes with all of it together, and fails "
                  "once the code that the job has changed is broken.")
     if "unfinished" in found:
-        said += (" Unfinished: its session was stopped before it was done. What it had changed by then is on the "
+        said += (" Unfinished: its session has ended before it was done. What it had changed by then is on the "
                  "branch, because the tests pass with it, and fail once that code is broken. See whether it makes "
                  "sense without the rest.")
     if "unverified" in found and r["branch"]:  # a mock run has none
@@ -4199,7 +4219,7 @@ def legend(r: dict) -> str:
                  + ("the tests may say little about it. The status says why." if r["test"]
                     else "nothing has tested it."))
     if "parked" in found:
-        said += " Parked: it is done, but not on the branch. The status says why, and where the changes are."
+        said += " Parked: it is not on the branch. The status says why, and where the changes are."
     return said
 
 

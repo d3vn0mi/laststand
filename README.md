@@ -282,7 +282,8 @@ Your own work is out of reach of the jobs:
   or that has changed lines which another job has changed meanwhile. Ctrl-C ends a run just as cleanly, and so
   does closing the terminal on Linux and macOS.
 - **Work that is not finished is not lost either.** If a job is stopped at its cap or by your usage limit, what it
-  has done by then lands all the same if it is in one file and your tests vouch for it. It is marked as unfinished.
+  has done by then lands all the same if it is in one file and your tests vouch for it. It is marked as unfinished, and
+  so is the work of a job that says itself that something is missing.
 - **Without git, nothing is edited.** Outside a repository, or before its first commit, only jobs that write
   reports run.
 

@@ -6,6 +6,7 @@ import shutil
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -133,9 +134,22 @@ def test_what_is_remembered_is_not_pushed_out_by_runs_that_say_nothing_about_it(
     for _ in range(2):
         too_late = run(shop, calib, build_tasks(scan(shop)), deadline=time.time() - 1)
         assert too_late["jobs"] == []
+        in_vain = do(shop, calib, monkeypatch, "bughunt", work=lambda *_: Result(False, 0, 0.0, error="no connection"))
+        assert {j["verdict"] for j in in_vain["jobs"]} == {"failed"}
         do(shop / "web", calib, monkeypatch, "bughunt", work=lambda *_: None)
         change(shop, "web/src/a.py", 25)
-    assert len(records(shop)) == 5 and "security" not in [t.kind for t in offered(shop)[0].values()]
+    assert len(records(shop)) == 7 and "security" not in [t.kind for t in offered(shop)[0].values()]
+
+
+def test_a_run_counts_if_a_job_has_failed_right_after_its_work_has_landed(shop, calib, monkeypatch):
+    """Its branch waits for the user, so nothing else may change these files."""
+    r = do(shop, calib, monkeypatch, "todo")
+    for j in r["jobs"]:
+        j.update(verdict="failed", status="interrupted")
+    (laststand.state_dir(shop) / f"run-{r['stamp']}.json").write_text(json.dumps(r), "utf-8")
+    jobs, why = offered(shop)
+    assert not [t.title for t in jobs.values() if t.write and t.file in {"src/a.py", "src/b.py", "src/c.py"}]
+    assert f"{r['branch']} has changed the same file, and waits for your review" in why.values()
 
 
 def test_all_that_waits_is_listed_even_if_there_is_enough_else_to_do(shop, calib, monkeypatch):
@@ -645,6 +659,69 @@ def test_what_is_not_finished_is_offered_again_once_the_user_has_decided(shop, c
     assert [good for *_, good in Past(scan(shop)).fared] == fared
 
 
+def ends_early(folder, prompt, live):
+    """It ends by itself once it has changed a first line or has written a first test, and says so."""
+    if "src/a.py" in prompt:
+        works(folder, prompt, live)
+    else:
+        write(folder, "tests/test_a.py", "def test_f0():\n    pass\n")
+    return Result(True, 5000, 0.02, "UNFINISHED: all others")
+
+
+def says_so(*_):
+    return Result(True, 5000, 0.02, "UNFINISHED: all others")
+
+
+def one_job(root, kind):
+    """About src/a.py. The prompt of a `tests` job does not matter here, so ends_early() can tell them apart."""
+    [task] = [t for t in offered(root)[0].values() if (t.kind, t.file) == (kind, "src/a.py")]
+    return replace(task, prompt="tests") if kind == "tests" else task
+
+
+@pytest.mark.parametrize("kind", ["todo", "tests"])
+@pytest.mark.parametrize("doubt, verdict", [("", "unfinished"), (", but they do not look at it", "unverified")])
+@pytest.mark.parametrize("then", ["wait", "merge", "squash", "throw away"])
+def test_so_is_what_says_itself_that_it_is_not_finished(shop, calib, monkeypatch, then, doubt, verdict, kind):
+    """Whether the tests vouch for that part or not. And a file that has some tests by then still needs the others."""
+    task = one_job(shop, kind)
+    r = judged(shop, calib, monkeypatch, Trial(doubt=doubt), [task], work=ends_early)
+    assert [j["verdict"] for j in r["jobs"]] == [verdict]
+    decide(shop, r, then)
+    jobs, why = offered(shop)
+    assert (task.id in jobs) == (then != "wait")
+    assert why.get(task.id) == (f"waits for your review on {r['branch']}" if then == "wait" else None)
+
+
+@pytest.mark.parametrize("kind", ["todo", "tests"])
+@pytest.mark.parametrize("before", [True, False])
+def test_what_says_so_and_has_changed_nothing_is_offered_again(shop, calib, monkeypatch, kind, before):
+    """Also if the user has taken over a first part `before`."""
+    task = one_job(shop, kind)
+    if before:
+        decide(shop, judged(shop, calib, monkeypatch, Trial(), [task], work=ends_early), "merge")
+    for _ in range(2):
+        r = judged(shop, calib, monkeypatch, Trial(), [one_job(shop, kind)], work=says_so)
+        assert [j["verdict"] for j in r["jobs"]] == ["failed"] and task.id in offered(shop)[0]
+    judged(shop, calib, monkeypatch, Trial(), [one_job(shop, kind)], work=lambda *_: None)
+    assert task.id not in offered(shop)[0]  # until one of them says nothing of the kind
+
+
+@pytest.mark.parametrize("ok, verdict", [(False, "unfinished"), (True, "verified")])
+def test_older_records_do_not_say_whether_a_job_was_finished(shop, calib, monkeypatch, ok, verdict):
+    """Those of 0.6.0 have another verdict for what was not. Before that, such work never landed."""
+    def job(folder, prompt, live):
+        write(folder, "tests/test_a.py", "def test_f0():\n    pass\n")
+        return Result(ok, 5000, 0.02, error="stopped at its cost cap")
+    [task] = [t for t in offered(shop)[0].values() if (t.kind, t.file) == ("tests", "src/a.py")]
+    r = judged(shop, calib, monkeypatch, Trial(), [task], work=job)
+    [file] = laststand.state_dir(shop).glob("run-*.json")
+    record = json.loads(file.read_text(encoding="utf-8"))
+    assert record["jobs"][0].pop("finished") is ok and record["jobs"][0]["verdict"] == verdict
+    file.write_text(json.dumps(record), encoding="utf-8")
+    decide(shop, r, "merge")
+    assert (task.id in offered(shop)[0]) == (not ok)
+
+
 def test_unfinished_tests_wait_too_although_they_are_in_a_file_of_their_own(shop, calib, monkeypatch):
     """The commit does not say which file they are about."""
     def job(folder, prompt, live):
@@ -727,6 +804,18 @@ def test_a_job_that_was_done_before_is_offered_again_if_the_last_run_has_not_fin
     assert len(done) == 3 and not done & set(offered(shop)[0])
     decide(shop, judged(shop, calib, monkeypatch, Trial(), work=half), "merge")
     assert done <= set(offered(shop)[0])
+
+
+def test_a_job_that_was_done_before_stays_so_if_the_last_one_was_stopped_before_it_had_changed_anything(
+        shop, calib, monkeypatch):
+    """That says nothing about the work of the first one. Or after a run with --again that loses its connection, all
+    would come back. The run itself counts: its audit was done by then."""
+    done = {j["id"] for j in do(shop, calib, monkeypatch, "todo", work=lambda *_: None)["jobs"]}
+    again = [t for t in build_tasks(scan(shop)) if t.kind in ("security", "todo")]
+    r = judged(shop, calib, monkeypatch, Trial(), again, work=lambda folder, prompt, live: (
+        Result(False, 5000, 0.02, error="stopped") if "src/" in prompt else None))
+    assert {j["id"]: j["verdict"] for j in r["jobs"] if j["kind"] == "todo"} == dict.fromkeys(done, "failed")
+    assert not {"security", "todo"} & {t.kind for t in offered(shop)[0].values()}
 
 
 @pytest.mark.parametrize("error", [laststand.Misfit("another job has changed a.py"), RuntimeError("git has failed")])

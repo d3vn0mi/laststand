@@ -8,6 +8,22 @@ settled.
 
 ## [Unreleased]
 
+### Added
+
+- `finished` for each job in the record of a run and in `run --json`. It is `false` if a part of the work is missing.
+
+### Fixed
+
+- A job that ends by itself before all is done no longer passes for a finished one. Claude Code tells a session what is
+  left of its budget in dollars, and some stop in time. One had documented 7 of 21 functions by then, and counted as
+  *verified*. Now each editing job is asked to begin its answer with `UNFINISHED:` in that case. What would be
+  *verified* counts as *unfinished* then, and if nothing has changed at all, the job has failed. The status of all
+  other work says that something is missing. Such jobs can be offered again, and laststand does not learn from them that
+  so few tokens are enough. A model can also write this without need, and then a finished job is offered again.
+  [Tested](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#tested) has the rules.
+- Runs in which all jobs have failed no longer count as some of the last 20 that laststand looks back on. After 20 of
+  them in a row, for example without a connection, it had forgotten what was done before, and offered it again.
+
 ## [0.6.0] - 2027-01-02
 
 Less of the work that is paid for is lost: what a stopped job has done by then can land, and the first estimates are
