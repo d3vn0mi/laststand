@@ -84,3 +84,43 @@ def test_a_file_with_its_usual_test_needs_no_other(tmp_path, source, test):
 def test_each_language_is_tried():
     tried = {Path(name).suffix.lower() for pair in USUAL for name in pair}
     assert laststand.CODE_EXT <= tried
+
+
+@pytest.mark.parametrize("ending, tested, other", [
+    (".zig", 'test "adds a line" {\n    try expect(true);\n}\n', 'const text = "test {";\n// test {\n'),
+    (".zig", "test {\n}\n", "pub fn test_price() void {\n}\n"),
+    (".zig", "    test add {\n    }\n", "const latest = struct {\n};\n"),
+    (".erl", "add_test() ->\n    ok.\n", "-ifdef(TEST).\n-export([add/1]).\n-endif.\n"),
+    (".erl", "add_test_() ->\n    [fun add/0].\n", "run() ->\n    add_test().\nadd_test(X) ->\n    X.\n"),
+])
+def test_tests_can_be_in_the_source_file(tmp_path, ending, tested, other):
+    write(tmp_path, f"src/cart{ending}", "// line\n" * 60 + tested)
+    write(tmp_path, f"src/basket{ending}", "// line\n" * 60 + other)
+    assert untested(tmp_path) == {f"src/basket{ending}"}
+
+
+@pytest.mark.parametrize("name", [
+    "setup.py", "noxfile.py", "docs/conf.py", "build.zig", "project.clj", "build.clj", "Package.swift", "Makefile.PL",
+    "web/vite.config.ts", "eslint.config.mjs", "karma.conf.js", ".eslintrc.cjs", "gulpfile.js", "src/types.d.ts",
+    "src/env.d.mts",
+])
+def test_nobody_writes_tests_for_what_sets_up_the_tools_or_declares_types(tmp_path, name):
+    for file in (name, "src/cart.ts"):
+        write(tmp_path, file, "line\n" * 60)
+    assert untested(tmp_path) == {"src/cart.ts"}
+    assert name in {t.file for t in build_tasks(scan(tmp_path)) if t.kind == "bughunt"}  # there can be bugs in there
+
+
+@pytest.mark.parametrize("name", [
+    "src/config.ts", "src/app_config.py", "src/build.py", "src/setup.ts", "src/model.d.py",
+])
+def test_a_name_that_only_looks_like_that_says_nothing(tmp_path, name):
+    write(tmp_path, name, "line\n" * 60)
+    assert untested(tmp_path) == {name}
+
+
+def test_what_renv_has_written_is_not_source_of_the_project(tmp_path):
+    """Each project that uses it has a copy of this script, with more than a thousand lines."""
+    for name in ("renv/activate.R", "R/cart.R"):
+        write(tmp_path, name, "line\n" * 60)
+    assert [f.path for f in scan(tmp_path).files] == ["R/cart.R"]
