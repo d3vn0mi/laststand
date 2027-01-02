@@ -8,6 +8,10 @@ settled.
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-02
+
+Your own `config.toml` can now say which login of Claude Code pays for which repositories.
+
 ### Added
 
 - `[login.NAME]` in your own `config.toml` says which login of Claude Code pays for which repositories, such as a plan
