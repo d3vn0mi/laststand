@@ -418,7 +418,7 @@ def test_the_review_comes_last_in_the_plan(busy, capsys):
 def test_money_that_the_limit_sets_free_buys_better_models(busy, capsys):
     """Fewer jobs share the same budget."""
     def models(commits):
-        rows = edits_in(plan(capsys, busy, "-b", "100k", "--max-commits", commits)[1])
+        rows = edits_in(plan(capsys, busy, "-b", "200k", "--max-commits", commits)[1])
         return [model for row in rows for model in laststand.MODELS if f" ({model}, " in row]
     assert models("3") == ["opus"] * 3 and "haiku" in models("100")
 
@@ -432,11 +432,11 @@ def test_a_small_budget_goes_to_a_job_and_not_to_a_review_of_nothing(tmp_path, c
     sh(root, "init", "-q", "-b", "main")
     sh(root, "add", "-A")
     sh(root, "commit", "-q", "-m", "init")
-    _, rows, standby = plan(capsys, root, "-b", "100k", "--models", "haiku")
+    _, rows, standby = plan(capsys, root, "-b", "120k", "--models", "haiku")
     assert len(rows) == 1 and "Bug hunt" in rows[0] and REVIEW in standby
-    _, rows, _ = plan(capsys, root, "-b", "220k", "--models", "haiku")
+    _, rows, _ = plan(capsys, root, "-b", "260k", "--models", "haiku")
     assert [("Bug hunt" in row, REVIEW in row) for row in rows] == [(True, False), (True, False), (False, True)]
-    assert "16.4k" in rows[-1]  # for these two commits, and not for the 15 that it could be
+    assert "23.4k" in rows[-1]  # for these two commits, and not for the 15 that it could be
 
 
 def test_it_is_on_standby_if_only_a_job_on_standby_makes_a_commit(tmp_path, capsys):
@@ -447,8 +447,8 @@ def test_it_is_on_standby_if_only_a_job_on_standby_makes_a_commit(tmp_path, caps
     sh(root, "init", "-q", "-b", "main")
     sh(root, "add", "-A")
     sh(root, "commit", "-q", "-m", "init")
-    _, rows, standby = plan(capsys, root, "-b", "60k", "--models", "haiku", "--task", "one")
-    assert [" one (" in row for row in rows] == [True]
+    _, rows, standby = plan(capsys, root, "-b", "80k", "--models", "haiku", "--task", "one")
+    assert [" one (" in row for row in rows] == [True, False] and not edits_in(rows)
     assert "Write README" in standby and REVIEW in standby.splitlines()[-1]
 
 

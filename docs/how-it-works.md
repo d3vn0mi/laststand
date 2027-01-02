@@ -48,21 +48,22 @@ targets. Each finding turns into a job:
 
 | Kind | Edits | One job per | Worth | Cost: tokens per start | plus, per token of the target |
 |---|---|---|---|---|---|
-| `tests` | yes | source file of 20 lines or more without a test named after it or a Rust `#[cfg(test)]` attribute | 60 | 8,000 | 9.5 |
+| `tests` | yes | source file of 20 lines or more without a test named after it or a Rust `#[cfg(test)]` attribute | 60 | 21,000 | 9.5 |
 | `todo` | yes | source file with TODO, FIXME, HACK or XXX | 45 | 6,000 | 4.0 |
-| `bughunt` | yes | busy source file of 50 lines or more | 70 | 6,000 | 4.2 |
+| `bughunt` | yes | busy source file of 50 lines or more | 70 | 18,000 | 4.2 |
 | `refactor` | yes | source file of 300 lines or more | 30 | 6,000 | 7.5 |
-| `docs` | yes | repository | 40 | 10,000 | 2.2 |
+| `docs` | yes | repository | 40 | 29,000 | 2.2 |
 | `ci` | yes | repository without CI | 35 | 6,000 | 0.15 |
-| `security` | no | repository | 65 | 6,000 | 1.1 |
+| `security` | no | repository | 65 | 18,000 | 1.1 |
 | `deps` | no | repository with a dependency manifest | 30 | 6,000 | 1.0 |
-| `review` | no | uncommitted changes, or else up to 10 commits: those since the last review | 55 | 8,000 | 2.2 |
-| `commits` | no | run that makes commits: [a review of them](#reviewed) | 80 | 12,000 | 2.2 |
-| `arch` | no | repository with 5 source files or more | 35 | 6,000 | 0.7 |
+| `review` | no | uncommitted changes, or else up to 10 commits: those since the last review | 55 | 14,000 | 2.2 |
+| `commits` | no | run that makes commits: [a review of them](#reviewed) | 80 | 19,000 | 2.2 |
+| `arch` | no | repository with 5 source files or more | 35 | 25,000 | 0.7 |
 | `custom` | your choice | `--task` or `--write-task` | 80 | 10,000 | 1.0 |
 
-The costs were fitted to real jobs with Haiku 5.5 on 2026-12-28, 20 in all. They are only the starting point: see
-[Learning](#learning).
+The costs go by 52 real jobs in four repositories, on 2026-12-29 and 2026-12-30, most of them with Haiku 5.5. None of
+them had used twice as much when it ended, or was cut off at the cap that it had then. They are only the starting point:
+see [Learning](#learning).
 
 [Settings](settings.md) can put files off limits, leave out kinds of jobs, and add file types that count as source.
 They can also change the numbers in this table, and describe [kinds of your own](jobs.md).
@@ -368,17 +369,17 @@ This is a plan for three small ones (shortened):
 
 ```text
 $ laststand plan ~/code/shop ~/code/site ~/code/tools ~/code/notes -b 300k --deadline 2h
-plan: 26 jobs in 3 repositories, for 282.6k tokens of the 285.0k tokens that it may spend (99%), one repository after the other, in about 3 min
+plan: 26 jobs in 3 repositories, for 284.5k tokens of the 285.0k tokens that it may spend (100%), one repository after the other, in about 6 min
 budget: 300.0k tokens, 5% of it in reserve, mode burn, done in 2 h at most
     ...
 repository 1 of 3: ~/code/tools
-plan: 8 of 9 jobs, for 83.4k tokens of the 95.0k tokens that it may spend (88%), in about 1 min with up to 4 at a time
+plan: 8 of 9 jobs, for 92.1k tokens of the 95.0k tokens that it may spend (97%), in about 2 min with up to 4 at a time
     ...
 repository 2 of 3: ~/code/site
-plan: 9 of 10 jobs, for 99.4k tokens of the 100.8k tokens that it may spend (99%), in about 1 min with up to 4 at a time
+plan: 9 of 10 jobs, for 94.8k tokens of the 96.5k tokens that it may spend (98%), in about 2 min with up to 4 at a time
     ...
 repository 3 of 3: ~/code/shop
-plan: 9 of 15 jobs, for 99.9k tokens of the 102.2k tokens that it may spend (98%), in about 2 min with up to 4 at a time
+plan: 9 of 15 jobs, for 97.6k tokens of the 98.1k tokens that it may spend (99%), in about 2 min with up to 4 at a time
     ...
 note: a run makes at most 15 commits, 5 of them here, because somebody has to review them. --max-commits changes that
 note: without ~/code/notes: it is not a git repository with at least one commit
@@ -386,7 +387,7 @@ note: without ~/code/notes: it is not a git repository with at least one commit
 
 **What they share.** The budget, the time and the commits are for all of them together. They get their turns one after
 the other, the smallest first, and each may have what is left, divided by how many are still to come. Here, `tools`
-may spend a third of the 285k tokens, and needs 83.4k. Half of the rest is for `site`, and `shop` gets what is left
+may spend a third of the 285k tokens, and needs 92.1k. Half of the rest is for `site`, and `shop` gets what is left
 then. So what one does not need goes on, and most of it to the biggest, which has the most to do. In the run, the real
 costs count instead of the estimates. What a repository gets on top only buys jobs that the plan has shown for it. If
 there are more repositories than commits, the bigger ones get them.
@@ -431,7 +432,7 @@ relative one would lead to a file of the repository, and that could send the cod
 Each real job adds a line to `~/.laststand/history.jsonl` (`LASTSTAND_HOME` moves it): its kind, its model, the size of
 what it was about, the real tokens, dollars and seconds. No names, paths or prompts are kept. The next plan uses it for:
 
-- **Size.** How many times what the [numbers of its kind](jobs.md#all-keys) say a job has really needed: the median of
+- **Size.** How many times what the [numbers of its kind](#jobs) say a job has really needed: the median of
   those of the same kind and model. It starts as if two had needed what such jobs with other models say, and
   that in turn with what all other kinds say. So a single job that is out of the ordinary changes nothing, and what
   holds on your machine is known after three. It stays between a quarter and four times the starting point. A failed job

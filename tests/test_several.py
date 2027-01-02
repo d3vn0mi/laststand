@@ -818,7 +818,7 @@ def test_the_limit_that_has_ended_it_is_the_one_that_is_named(tmp_path, capsys, 
 
 
 def test_what_the_jobs_of_one_have_taken_counts_for_those_of_the_next(tmp_path, capsys, monkeypatch):
-    roots = [sized(tmp_path, name, count) for name, count in (("one", 1), ("two", 2))]
+    roots = [sized(tmp_path, name, count) for name, count in (("one", 3), ("two", 4))]
     Team(monkeypatch, work=todo)
     options = "-b", "2M", "--only", "todo", "--models", "opus"
     _, plan, _ = planned(capsys, *roots, *options)

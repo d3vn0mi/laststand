@@ -115,8 +115,9 @@ deadline = "7h"
 # value: base worth of one job of this kind
 # difficulty: how much a weaker model hurts: value * quality ** difficulty
 # write: edits the repository. The others only read, and their answer is a report
-# tokens, per-token: what a session costs in any case, and for each token of what it is about. They fit 20 real jobs
-#   with Haiku 5.5 in isolated sessions (2026-12-28), and are only a starting point: Calibration corrects them
+# tokens, per-token: what a session costs in any case, and for each token of what it is about. They go by 52 real jobs
+#   in four repositories, most of them with Haiku 5.5 (see tests/test_estimates.py), and are only a starting point:
+#   Calibration corrects them
 # words: a word in the goal that begins like one of these speaks for this kind
 # min-lines: a file with fewer lines is not worth a job of this kind
 [job.tests]
@@ -125,7 +126,7 @@ min-lines = 20
 value = 60
 difficulty = 1.0
 write = true
-tokens = 8_000
+tokens = 21_000
 per-token = 9.5
 words = ["test", "coverage", "tdd", "regression", "qa", "quality", "ship"]
 prompt = """
@@ -152,7 +153,7 @@ min-lines = 50
 value = 70
 difficulty = 2.0
 write = true
-tokens = 6_000
+tokens = 18_000
 per-token = 4.2
 words = ["bug", "fix", "stab", "reliab", "crash", "correct", "ship", "quality"]
 prompt = """
@@ -177,7 +178,7 @@ title = "{verb} README"
 value = 40
 difficulty = 0.5
 write = true
-tokens = 10_000
+tokens = 29_000
 per-token = 2.2
 words = ["doc", "readme", "onboard", "explain"]
 prompt = """
@@ -202,7 +203,7 @@ title = "Security audit report"
 value = 65
 difficulty = 2.0
 write = false
-tokens = 6_000
+tokens = 18_000
 per-token = 1.1
 words = ["secur", "audit", "vuln", "harden", "pentest", "owasp"]
 prompt = """
@@ -226,7 +227,7 @@ title = "Review {what}"
 value = 55
 difficulty = 1.5
 write = false
-tokens = 8_000
+tokens = 14_000
 per-token = 2.2
 words = ["review", "diff", "merge", "ship", "quality"]
 prompt = """
@@ -239,7 +240,7 @@ title = "Review the commits of this run"
 value = 80
 difficulty = 1.5
 write = false
-tokens = 12_000
+tokens = 19_000
 per-token = 2.2
 words = ["review", "merge", "ship", "quality"]
 prompt = """
@@ -257,7 +258,7 @@ title = "Architecture map"
 value = 35
 difficulty = 1.0
 write = false
-tokens = 6_000
+tokens = 25_000
 per-token = 0.7
 words = ["architect", "design", "overview", "onboard", "doc", "map"]
 prompt = """

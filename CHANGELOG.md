@@ -10,6 +10,10 @@ settled.
 
 ### Changed
 
+- First estimates are closer to what jobs really need: higher ones for `tests`, `bughunt`, `security`, `docs`, `review`,
+  `commits` and `arch`. Of 52 real jobs, 11 had used at least twice what they were thought to need before anything is
+  learned, and twice as much can be their cap. Now none has. A plan for a small budget can have fewer jobs, or cheaper
+  models: what it buys is better known.
 - laststand still learns from your jobs how much they really need, but a single one that is out of the ordinary no
   longer moves the estimates of all others. What holds on your machine is known after three.
   [Learning](https://github.com/d3vn0mi/laststand/blob/main/docs/how-it-works.md#learning) has the rule.

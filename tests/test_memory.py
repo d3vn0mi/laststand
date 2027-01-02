@@ -597,8 +597,8 @@ def test_a_run_learns_from_its_own_jobs_too(shop, calib, monkeypatch, trial, the
         if "[1] ok" in line or "[1] parked" in line:
             known.set()
     r = judged(shop, calib, monkeypatch, trial, work=job, say=listen, tasks=[
-        Task(f"{kind}-{n}", kind, f"{kind} {n}", n, 1000, write=True, file=f"src/{n}.py")
-        for kind, n in (("bughunt", "a"), ("bughunt", "b"), ("bughunt", "c"), ("todo", "d"))])
+        Task(f"{kind}-{n}", kind, f"{kind} {n}", n, size, write=True, file=f"src/{n}.py")  # all four cost the same
+        for n, kind, size in (*((n, "bughunt", 1000) for n in "abc"), ("d", "todo", 4050))])
     assert ", ".join(j["title"] for j in r["jobs"]) == f"bughunt a, bughunt b, {then}"
 
 
